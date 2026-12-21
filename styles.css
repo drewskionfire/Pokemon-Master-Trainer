@@ -735,6 +735,30 @@ button { -webkit-tap-highlight-color: transparent; }
 }
 .die .pip.red,
 .big-die .pip.red { background: #d8453b; }
+.speed-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 9px;
+  position: relative;
+  z-index: 1;
+}
+.speed-label {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #6d6556;
+  white-space: nowrap;
+}
+.speed-segmented { padding: 3px; }
+.speed-segmented .seg-btn { padding: 5px 10px; font-size: 11.5px; }
+.board-map.is-instant .token { transition: none; }
+.board-map.is-instant .die.is-rolling,
+.board-map.is-instant .die.is-settled,
+.board-map.is-instant .big-die.is-rolling,
+.board-map.is-instant .big-die.is-settled { animation: none; }
 .die.is-rolling { animation: dieShake 0.28s linear infinite; }
 .die.is-settled { animation: diePop 0.32s cubic-bezier(0.2, 1.6, 0.4, 1); }
 @keyframes dieShake {

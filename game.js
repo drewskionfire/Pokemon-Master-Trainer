@@ -235,6 +235,9 @@
 
   // ------------------------------------------------------------------ state
 
+  const SAVE_KEY = 'pmt.journey.v1';
+  const SAVE_VERSION = 1;
+
   let state = null;
   let runSeq = 0;
   let uidSeq = 0;
@@ -246,6 +249,112 @@
   function nextPlayerId() { const i = curIndex(); return state.players[(i + 1) % state.players.length].id; }
   function alive(run) { return !!state && state.runId === run && !state.over; }
   function posKey(p) { return p.pos.type === 'hex' ? `hex:${p.pos.index}` : `main:${p.pos.node}`; }
+
+  // ------------------------------------------------------------------ saved journey
+
+  function clearSavedJourney() {
+    try { window.localStorage.removeItem(SAVE_KEY); } catch (err) { /* Storage can be blocked. */ }
+  }
+
+  function saveJourney() {
+    if (!state || state.over || state.phase !== 'awaitAction') return;
+    const p = cur();
+    if (!p || !p.isHuman) return;
+    try {
+      const snapshot = {
+        version: SAVE_VERSION,
+        savedAt: Date.now(),
+        uidSeq,
+        state: { ...state, runId: 0, notice: null },
+      };
+      window.localStorage.setItem(SAVE_KEY, JSON.stringify(snapshot));
+    } catch (err) {
+      // The game still works when browser storage is blocked.
+    }
+  }
+
+  function validSavedJourney(data) {
+    if (!data || data.version !== SAVE_VERSION || !data.state) return false;
+    const st = data.state;
+    const validChip = id => typeof id === 'string' && !!CHIP_BY_ID[id];
+    if (!Array.isArray(st.players) || st.players.length < 2 || st.players.length > 4) return false;
+    if (!Number.isInteger(st.turnNumber) || st.turnNumber < 1) return false;
+    if (st.over || st.phase !== 'awaitAction') return false;
+    const ids = new Set();
+    for (const p of st.players) {
+      if (!p || typeof p.id !== 'number' || ids.has(p.id)) return false;
+      if (typeof p.name !== 'string' || typeof p.letter !== 'string' || typeof p.color !== 'string' || typeof p.isHuman !== 'boolean') return false;
+      ids.add(p.id);
+      if (!validChip(p.starterId)) return false;
+      if (!Array.isArray(p.team) || !p.team.length) return false;
+      if (!p.team.every(e => e && Number.isFinite(e.uid) && validChip(e.chipId) && typeof e.ko === 'boolean')) return false;
+      if (!p.items || !ITEM_KEYS.every(k => Number.isInteger(p.items[k]) && p.items[k] >= 0)) return false;
+      if (!p.pos) return false;
+      if (p.pos.type === 'main') {
+        if (!Object.prototype.hasOwnProperty.call(NODES, p.pos.node)) return false;
+      } else if (p.pos.type === 'hex') {
+        if (!Number.isInteger(p.pos.index) || p.pos.index < 0 || p.pos.index >= HEX_SPACES.length) return false;
+      } else {
+        return false;
+      }
+      if (!p.stats || !['rolls', 'caught', 'battlesWon'].every(k => Number.isFinite(p.stats[k]))) return false;
+    }
+    const humans = st.players.filter(p => p.isHuman);
+    if (humans.length !== 1 || st.current !== humans[0].id) return false;
+    if (!st.boardChips || typeof st.boardChips !== 'object' || Array.isArray(st.boardChips)) return false;
+    for (const [nid, rec] of Object.entries(st.boardChips)) {
+      if (!NODES[nid] || NODES[nid].type !== 'catch') return false;
+      if (rec && (!validChip(rec.chipId) || typeof rec.revealed !== 'boolean')) return false;
+    }
+    if (!st.storage || typeof st.storage !== 'object' || Array.isArray(st.storage)) return false;
+    if (!['pink', 'green', 'blue', 'red'].every(c => Array.isArray(st.storage[c]) && st.storage[c].every(validChip))) return false;
+    if (!Array.isArray(st.dungeon) || !st.dungeon.every(validChip)) return false;
+    if (!Array.isArray(st.itemDeck) || !st.itemDeck.every(k => ITEM_KEYS.includes(k))) return false;
+    if (!Array.isArray(st.eventDeck) || !st.eventDeck.every(k => EVENT_KEYS.includes(k))) return false;
+    if (!Array.isArray(st.rivalDeck) || !st.rivalDeck.every(id => RIVAL_IDS.includes(id))) return false;
+    if (!Array.isArray(st.log)) return false;
+    return true;
+  }
+
+  function loadSavedJourney() {
+    let raw = null;
+    try { raw = window.localStorage.getItem(SAVE_KEY); } catch (err) { return null; }
+    if (!raw) return null;
+    try {
+      const data = JSON.parse(raw);
+      if (validSavedJourney(data)) return data;
+    } catch (err) { /* Treat bad data as no save. */ }
+    clearSavedJourney();
+    return null;
+  }
+
+  function savedJourneySummary(saved) {
+    const st = saved.state;
+    const h = st.players.find(p => p.isHuman);
+    const starter = getChip(h.starterId);
+    const rivals = st.players.filter(p => !p.isHuman).map(p => `${p.name} (${getChip(p.starterId).name})`).join(', ');
+    return `<strong>Turn ${st.turnNumber}</strong> · ${esc(starter.name)} · ${healthyPP(h)} / 20 PP at ${esc(locationName(h))}. Rivals: ${esc(rivals)}.`;
+  }
+
+  function resumeSavedJourney(saved) {
+    closeModal();
+    hideVictory();
+    const st = saved.state;
+    let maxUid = Number(saved.uidSeq) || 0;
+    st.players.forEach(p => p.team.forEach(e => { if (e.uid > maxUid) maxUid = e.uid; }));
+    uidSeq = maxUid;
+    st.runId = ++runSeq;
+    st.phase = 'awaitAction';
+    st.notice = null;
+    st.over = false;
+    st.winnerInfo = null;
+    if (!st.rivalDeck.length) st.rivalDeck = shuffle([...RIVAL_IDS]);
+    state = st;
+    buildBoard();
+    renderAll();
+    const h = humanPlayer();
+    if (h) startHumanTurn(h);
+  }
 
   function newEntry(chipId, ko = false) { return { uid: ++uidSeq, chipId, ko }; }
   function addToTeam(p, chipId) { const e = newEntry(chipId); p.team.push(e); return e; }
@@ -720,6 +829,7 @@
   function newGame(setup) {
     closeModal();
     hideVictory();
+    clearSavedJourney();
     const run = ++runSeq;
     uidSeq = 0;
     const count = setup.rivals + 1;
@@ -791,6 +901,12 @@
       setTimeout(() => { if (alive(run)) aiPlayTurn(run); }, 520);
       return;
     }
+    startHumanTurn(p);
+  }
+
+  function startHumanTurn(p) {
+    if (!p || !p.isHuman) return;
+    saveJourney();
     // Cinnabar gate: with 20+ PP, ask whether to enter the Indigo Plateau.
     if (p.pos.type === 'main' && p.pos.node === 'cinnabar' && healthyPP(p) >= 20) {
       state.phase = 'busy';
@@ -2119,6 +2235,7 @@
   }
 
   function endGame(winner, rival, result) {
+    clearSavedJourney();
     state.over = true;
     state.phase = 'over';
     state.winnerInfo = {
@@ -2269,7 +2386,7 @@
             <li><strong>Cities and towns.</strong> Draw 2 Item Cards. Cerulean and Vermilion have a Pokémon Center: revive one Pokémon, or take the dice challenge and roll a 1 or 6 to revive all of them.</li>
             <li><strong>Cinnabar Island.</strong> Draw 2 Item Cards. With 20 PP at the end of a turn you are brought here; on your next turn you may enter the Indigo Plateau.</li>
           </ul>
-          <div class="rules-callout"><strong>Table notes.</strong> Trainer trades are left out of this digital table, and the Event deck uses the 44 cards active here. If a draw would take you past 7 items, the extras are discarded automatically. Rivals use Potions when needed but never use Fly cards. Time Machine only rerolls a failed catch attempt.</div>`,
+          <div class="rules-callout"><strong>Table notes.</strong> Trainer trades are left out of this digital table, and the Event deck uses the 44 cards active here. If a draw would take you past 7 items, the extras are discarded automatically. Rivals use Potions when needed but never use Fly cards. Time Machine only rerolls a failed catch attempt. Your journey is saved in this browser at the start of each turn. Use Continue journey when you return.</div>`,
       },
       {
         id: 'catching', label: 'Catching', html: `
@@ -2446,8 +2563,35 @@
 
   function freshSetup() {
     cancelActiveFlows();
+    clearSavedJourney();
     renderAll();
     openSetup().then(setup => newGame(setup));
+  }
+
+  function bootGame() {
+    buildBoard();
+    renderAll();
+    const saved = loadSavedJourney();
+    if (!saved) {
+      openSetup().then(setup => newGame(setup));
+      return;
+    }
+    promptChoice({
+      kicker: 'Saved journey',
+      title: 'Continue your journey?',
+      lead: savedJourneySummary(saved),
+      options: [
+        { value: 'continue', label: 'Continue journey', sub: 'Pick up at the start of your saved turn.', side: 'Resume' },
+        { value: 'new', label: 'Start a new journey', sub: 'Discard the saved journey and choose a new starter.', side: 'New game', quiet: true },
+      ],
+    }).then(choice => {
+      if (choice === 'continue') {
+        resumeSavedJourney(saved);
+        return;
+      }
+      clearSavedJourney();
+      openSetup().then(setup => newGame(setup));
+    });
   }
 
   function onNewGameClick() {
@@ -2486,7 +2630,5 @@
   els.newGameButton.addEventListener('click', onNewGameClick);
   els.satchelButton.addEventListener('click', openSatchel);
 
-  buildBoard();
-  renderAll();
-  openSetup().then(setup => newGame(setup));
+  bootGame();
 })();

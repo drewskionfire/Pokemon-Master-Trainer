@@ -1,0 +1,19 @@
+name: Check game.js
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  syntax-check:
+    name: node --check game.js
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Check game.js syntax
+        run: node --check game.js

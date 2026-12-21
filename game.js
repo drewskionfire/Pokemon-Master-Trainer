@@ -146,7 +146,19 @@
 
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
-  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const SPEED_KEY = 'pmt.speed.v1';
+  const SPEED_FACTORS = { normal: 1, fast: 0.4, instant: 0 };
+  let turnSpeed = 'normal';
+  try {
+    const storedSpeed = window.localStorage.getItem(SPEED_KEY);
+    if (storedSpeed && Object.prototype.hasOwnProperty.call(SPEED_FACTORS, storedSpeed)) turnSpeed = storedSpeed;
+  } catch (err) { /* Use normal speed when storage is blocked. */ }
+  function speedFactor() { return SPEED_FACTORS[turnSpeed]; }
+  const sleep = ms => {
+    const factor = speedFactor();
+    if (factor === 0) return Promise.resolve();
+    return new Promise(r => setTimeout(r, Math.max(1, Math.round(ms * factor))));
+  };
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
   function shuffle(arr) {
@@ -182,10 +194,18 @@
   function animateDieEl(el, finalValue, duration = 540) {
     return new Promise(resolve => {
       if (!el) { resolve(); return; }
+      const scaled = Math.round(duration * speedFactor());
       el.classList.remove('is-settled');
       el.classList.add('is-rolling');
       setDieEl(el, visualDie());
-      const ticks = Math.max(2, Math.round(duration / 70));
+      if (scaled < 80) {
+        setDieEl(el, finalValue);
+        el.classList.remove('is-rolling');
+        el.classList.add('is-settled');
+        resolve();
+        return;
+      }
+      const ticks = Math.max(2, Math.round(scaled / 70));
       let n = 0;
       const timer = setInterval(() => {
         n++;
@@ -206,6 +226,7 @@
   const els = {
     modalLayer: $('#modalLayer'),
     victoryLayer: $('#victoryLayer'),
+    boardMap: $('#boardMap'),
     die: $('#die'),
     turnChip: $('#turnChip'),
     turnDot: $('#turnDot'),
@@ -898,7 +919,7 @@
     renderAll();
     if (!p.isHuman) {
       const run = state.runId;
-      setTimeout(() => { if (alive(run)) aiPlayTurn(run); }, 520);
+      setTimeout(() => { if (alive(run)) aiPlayTurn(run); }, Math.round(520 * speedFactor()));
       return;
     }
     startHumanTurn(p);
@@ -2386,7 +2407,7 @@
             <li><strong>Cities and towns.</strong> Draw 2 Item Cards. Cerulean and Vermilion have a Pokémon Center: revive one Pokémon, or take the dice challenge and roll a 1 or 6 to revive all of them.</li>
             <li><strong>Cinnabar Island.</strong> Draw 2 Item Cards. With 20 PP at the end of a turn you are brought here; on your next turn you may enter the Indigo Plateau.</li>
           </ul>
-          <div class="rules-callout"><strong>Table notes.</strong> Trainer trades are left out of this digital table, and the Event deck uses the 44 cards active here. If a draw would take you past 7 items, the extras are discarded automatically. Rivals use Potions when needed but never use Fly cards. Time Machine only rerolls a failed catch attempt. Your journey is saved in this browser at the start of each turn. Use Continue journey when you return.</div>`,
+          <div class="rules-callout"><strong>Table notes.</strong> Trainer trades are left out of this digital table, and the Event deck uses the 44 cards active here. If a draw would take you past 7 items, the extras are discarded automatically. Rivals use Potions when needed but never use Fly cards. Time Machine only rerolls a failed catch attempt. Your journey is saved in this browser at the start of each turn. Use Continue journey when you return. Turn speed (Normal, Fast or Instant) can be changed at any time in the turn panel; it does not change the rules.</div>`,
       },
       {
         id: 'catching', label: 'Catching', html: `
@@ -2618,6 +2639,18 @@
 
   // ------------------------------------------------------------------ boot & events
 
+  function applyTurnSpeed() {
+    if (els.boardMap) els.boardMap.classList.toggle('is-instant', turnSpeed === 'instant');
+    $$('[data-speed]').forEach(btn => btn.setAttribute('aria-pressed', String(btn.dataset.speed === turnSpeed)));
+  }
+
+  function setTurnSpeed(next) {
+    if (!Object.prototype.hasOwnProperty.call(SPEED_FACTORS, next)) return;
+    turnSpeed = next;
+    try { window.localStorage.setItem(SPEED_KEY, turnSpeed); } catch (err) { /* The game still works when browser storage is blocked. */ }
+    applyTurnSpeed();
+  }
+
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape' && modalIsOpen() && modalEsc) {
       const fn = modalEsc;
@@ -2625,6 +2658,8 @@
       fn();
     }
   });
+  $$('[data-speed]').forEach(btn => btn.addEventListener('click', () => setTurnSpeed(btn.dataset.speed)));
+  applyTurnSpeed();
   els.rollButton.addEventListener('click', onRollClick);
   els.rulesButton.addEventListener('click', openRules);
   els.newGameButton.addEventListener('click', onNewGameClick);

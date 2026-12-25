@@ -21,6 +21,12 @@
     { name: 'Brock', color: '#c17a2c', letter: 'B' },
     { name: 'Erika', color: '#7b55c9', letter: 'E' },
   ];
+  // Computer rivals in shared-device games. Names and letters stay clear of PLAYER_PRESETS.
+  const MULTI_RIVAL_PRESETS = [
+    { name: 'Leaf', color: '#3f9c5a', letter: 'L' },
+    { name: 'Trace', color: '#c94f97', letter: 'T' },
+    { name: 'Casey', color: '#3b7bd5', letter: 'C' },
+  ];
 
   // ------------------------------------------------------------------ board data
 
@@ -266,6 +272,27 @@
 
   function cur() { return state ? state.players.find(p => p.id === state.current) : null; }
   function humanPlayer() { return state ? state.players.find(p => p.isHuman) : null; }
+  function humanCount() { return state && state.players ? state.players.filter(p => p.isHuman).length : 0; }
+  function isSolo() { return humanCount() <= 1; }
+  function humanIndex(p) {
+    const m = p && typeof p.role === 'string' && /^Player (\d+)$/.exec(p.role);
+    if (m) return Number(m[1]);
+    return state.players.filter(q => q.isHuman).indexOf(p) + 1;
+  }
+  // Solo games keep the familiar "you" wording. Shared-device games use player names in the log.
+  function actor(p) { return isSolo() && p.isHuman ? 'You' : p.name; }
+  function actorObj(p) { return isSolo() && p.isHuman ? 'you' : p.name; }
+  function actorPoss(p) { return isSolo() && p.isHuman ? 'Your' : `${p.name}'s`; }
+  function actorPossLower(p) { return isSolo() && p.isHuman ? 'your' : `${p.name}'s`; }
+  function agree(p, base, third) { return isSolo() && p.isHuman ? base : third; }
+  // The rail shows the active player in shared-device games, and the human player in solo games.
+  function railPlayer() {
+    if (!state || !state.players || !state.players.length) return null;
+    const humans = state.players.filter(p => p.isHuman);
+    if (humans.length <= 1) return humans[0] || null;
+    const c = cur();
+    return c && state.phase !== 'setup' ? c : (humans[0] || null);
+  }
   function curIndex() { return state ? state.players.findIndex(p => p.id === state.current) : -1; }
   function nextPlayerId() { const i = curIndex(); return state.players[(i + 1) % state.players.length].id; }
   function alive(run) { return !!state && state.runId === run && !state.over; }
@@ -321,7 +348,8 @@
       if (!p.stats || !['rolls', 'caught', 'battlesWon'].every(k => Number.isFinite(p.stats[k]))) return false;
     }
     const humans = st.players.filter(p => p.isHuman);
-    if (humans.length !== 1 || st.current !== humans[0].id) return false;
+    if (!humans.length) return false;
+    if (!humans.some(h => h.id === st.current)) return false;
     if (!st.boardChips || typeof st.boardChips !== 'object' || Array.isArray(st.boardChips)) return false;
     for (const [nid, rec] of Object.entries(st.boardChips)) {
       if (!NODES[nid] || NODES[nid].type !== 'catch') return false;
@@ -351,10 +379,16 @@
 
   function savedJourneySummary(saved) {
     const st = saved.state;
-    const h = st.players.find(p => p.isHuman);
-    const starter = getChip(h.starterId);
-    const rivals = st.players.filter(p => !p.isHuman).map(p => `${p.name} (${getChip(p.starterId).name})`).join(', ');
-    return `<strong>Turn ${st.turnNumber}</strong> · ${esc(starter.name)} · ${healthyPP(h)} / 20 PP at ${esc(locationName(h))}. Rivals: ${esc(rivals)}.`;
+    const humans = st.players.filter(p => p.isHuman);
+    if (humans.length <= 1) {
+      const h = humans[0];
+      const starter = getChip(h.starterId);
+      const rivals = st.players.filter(p => !p.isHuman).map(p => `${p.name} (${getChip(p.starterId).name})`).join(', ');
+      return `<strong>Turn ${st.turnNumber}</strong> · ${esc(starter.name)} · ${healthyPP(h)} / 20 PP at ${esc(locationName(h))}. Rivals: ${esc(rivals)}.`;
+    }
+    const c = st.players.find(p => p.id === st.current) || humans[0];
+    const list = st.players.map(p => `${p.name} (${getChip(p.starterId).name}, ${healthyPP(p)} PP)`).join(', ');
+    return `<strong>Turn ${st.turnNumber}</strong> · ${esc(c.name)}'s turn. At the table: ${esc(list)}.`;
   }
 
   function resumeSavedJourney(saved) {
@@ -373,8 +407,8 @@
     state = st;
     buildBoard();
     renderAll();
-    const h = humanPlayer();
-    if (h) startHumanTurn(h);
+    const p = cur();
+    if (p && p.isHuman) startHumanTurn(p);
   }
 
   function newEntry(chipId, ko = false) { return { uid: ++uidSeq, chipId, ko }; }
@@ -464,8 +498,8 @@
       const k = drawItemKey();
       if (addItemSilent(p, k)) got.push(k); else full = true;
     }
-    if (got.length) addLog(`${p.isHuman ? 'You' : p.name} drew ${formatItemList(got)} — ${source}.`, p.isHuman ? 'good' : 'muted');
-    if (full) addLog(`${p.isHuman ? 'Your' : p.name + "'s"} satchel is full (7). Extra Item Cards were discarded.`, 'muted');
+    if (got.length) addLog(`${actor(p)} drew ${formatItemList(got)} — ${source}.`, p.isHuman ? 'good' : 'muted');
+    if (full) addLog(`${actorPoss(p)} satchel is full (7). Extra Item Cards were discarded.`, 'muted');
     renderSatchelSummary();
   }
   function stealItems(winner, loser, n = 2) {
@@ -477,13 +511,13 @@
         const k = rand(bag);
         loser.items[k]--;
         const kept = addItemSilent(winner, k);
-        if (kept) addLog(`${winner.isHuman ? 'You' : winner.name} took ${itemName(k)} from ${loser.isHuman ? 'you' : loser.name}.`, winner.isHuman ? 'good' : 'bad');
-        else addLog(`${winner.isHuman ? 'Your' : winner.name + "'s"} satchel was full. The stolen ${itemName(k)} was discarded.`, 'muted');
+        if (kept) addLog(`${actor(winner)} took ${itemName(k)} from ${actorObj(loser)}.`, winner.isHuman ? 'good' : 'bad');
+        else addLog(`${actorPoss(winner)} satchel was full. The stolen ${itemName(k)} was discarded.`, 'muted');
       } else {
         const k = drawItemKey();
         const kept = addItemSilent(winner, k);
-        if (kept) addLog(`${winner.isHuman ? 'You' : winner.name} drew ${itemName(k)} from the Item deck — ${loser.isHuman ? 'your' : loser.name + "'s"} satchel was empty.`, winner.isHuman ? 'good' : 'muted');
-        else addLog(`${winner.isHuman ? 'Your' : winner.name + "'s"} satchel was full. The drawn ${itemName(k)} was discarded.`, 'muted');
+        if (kept) addLog(`${actor(winner)} drew ${itemName(k)} from the Item deck — ${actorPossLower(loser)} satchel was empty.`, winner.isHuman ? 'good' : 'muted');
+        else addLog(`${actorPoss(winner)} satchel was full. The drawn ${itemName(k)} was discarded.`, 'muted');
       }
     }
   }
@@ -629,7 +663,7 @@
         t.dataset.pid = String(p.id);
         t.style.setProperty('--player', p.color);
         t.textContent = p.letter;
-        t.title = `${p.name}${p.isHuman ? ' (you)' : ''}`;
+        t.title = `${p.name}${p.isHuman && isSolo() ? ' (you)' : ''}`;
         els.tokenLayer.appendChild(t);
       });
     }
@@ -709,10 +743,10 @@
   }
   function humanInstruction(p) {
     if (p.pos.type === 'hex') return 'Roll and move clockwise. Land on Final Battle by exact count to face a Master.';
-    if (p.pos.node === 'cinnabar' && healthyPP(p) >= 20) return 'The Indigo Plateau is open next turn. Roll to travel the road; you will be brought back to Cinnabar at the end of the turn.';
-    if (healthyPP(p) >= 20) return 'Your team has 20 or more PP! At the end of this turn you will be taken to Cinnabar Island.';
+    if (p.pos.node === 'cinnabar' && healthyPP(p) >= 20) return 'The Indigo Plateau is open this turn. Roll to travel the road; the team returns to Cinnabar at the end of the turn.';
+    if (healthyPP(p) >= 20) return 'The team has 20 or more PP! At the end of this turn it will be taken to Cinnabar Island.';
     if (p.pos.node === 'cerulean') return 'Roll to leave Cerulean City. At the fork, choose the Mountain Road or the City Road.';
-    if (p.pos.node === 'cinnabar') return 'Roll to leave Cinnabar. You need 20 Power Points to enter the Indigo Plateau.';
+    if (p.pos.node === 'cinnabar') return 'Roll to leave Cinnabar. The team needs 20 Power Points to enter the Indigo Plateau.';
     if (p.pos.node === 'pallet') return 'Roll the die and head up Route 1.';
     return 'Roll the die and follow the road.';
   }
@@ -743,9 +777,11 @@
       els.turnDot.style.background = w ? w.color : '#8494ad';
       els.turnPlayer.textContent = `${w ? w.name : 'Journey'} · Journey complete`;
       els.turnTitle.textContent = 'Journey complete';
-      els.turnText.textContent = w && w.isHuman
+      els.turnText.textContent = w && w.isHuman && isSolo()
         ? 'You conquered the Indigo Plateau and became the Pokémon Master.'
-        : `${w ? w.name : 'A rival'} reached the title first. Start a new journey to try again.`;
+        : (w && w.isHuman
+          ? `${w.name} conquered the Indigo Plateau and became the Pokémon Master.`
+          : `${w ? w.name : 'A rival'} reached the title first. Start a new journey to try again.`);
       els.rollButton.disabled = true;
       els.rollButton.classList.remove('is-urgent');
       els.rollLabel.textContent = 'Game over';
@@ -753,10 +789,12 @@
     }
 
     els.turnDot.style.background = p.color;
-    els.turnPlayer.textContent = p.isHuman ? `${p.name} · You` : `${p.name} · Rival`;
-    els.turnTitle.textContent = p.isHuman ? 'Your turn' : `${p.name}'s turn`;
+    els.turnPlayer.textContent = p.isHuman
+      ? (isSolo() ? `${p.name} · You` : `${p.name} · Player ${humanIndex(p)}`)
+      : `${p.name} · Rival`;
+    els.turnTitle.textContent = p.isHuman && isSolo() ? 'Your turn' : `${p.name}'s turn`;
     if (p.isHuman) {
-      els.turnText.textContent = state.phase === 'awaitAction' ? humanInstruction(p) : (state.notice || 'Playing out your turn…');
+      els.turnText.textContent = state.phase === 'awaitAction' ? humanInstruction(p) : (state.notice || (isSolo() ? 'Playing out your turn…' : 'Playing out the turn…'));
       const canRoll = state.phase === 'awaitAction';
       els.rollButton.disabled = !canRoll;
       els.rollButton.classList.toggle('is-urgent', canRoll);
@@ -770,7 +808,9 @@
   }
 
   function renderTeam() {
-    const h = humanPlayer();
+    const h = railPlayer();
+    const heading = $('#teamTitle');
+    if (heading) heading.textContent = !h ? 'Your team' : (isSolo() ? 'Your team' : `${h.name}'s team`);
     if (!h) {
       els.ppLabel.textContent = '0 / 20 PP';
       els.ppLabel.classList.remove('is-ready');
@@ -802,16 +842,19 @@
     }
     els.tableList.innerHTML = state.players.map(p => {
       const active = !state.over && state.current === p.id;
+      const tag = p.isHuman
+        ? `<span class="you-tag">${isSolo() ? 'You' : `Player ${humanIndex(p)}`}</span>`
+        : (isSolo() ? '' : '<span class="you-tag">Rival</span>');
       return `<li class="${active ? 'is-active' : ''}">
         <span class="row-dot" style="--player:${p.color}"></span>
-        <span class="row-main"><span class="row-name">${esc(p.name)}${p.isHuman ? '<span class="you-tag">You</span>' : ''}</span><span class="row-place">${esc(locationName(p))}</span></span>
+        <span class="row-main"><span class="row-name">${esc(p.name)}${tag}</span><span class="row-place">${esc(locationName(p))}</span></span>
         <span class="row-pp">${healthyPP(p)} PP</span>
       </li>`;
     }).join('');
   }
 
   function renderSatchelSummary() {
-    const h = humanPlayer();
+    const h = railPlayer();
     if (!h) {
       els.satchelCount.textContent = '0 / 7';
       els.satchelStrip.innerHTML = '<span class="item-pill is-empty">Your satchel is empty.</span>';
@@ -825,7 +868,8 @@
       const c = h.items[k];
       return `<span class="item-pill" title="${esc(d.desc)}"><i style="--dot:${d.dot}"></i>${esc(d.short)}${c > 1 ? ` <b>×${c}</b>` : ''}</span>`;
     });
-    els.satchelStrip.innerHTML = pills.length ? pills.join('') : '<span class="item-pill is-empty">Your satchel is empty. Cities and Event Cards fill it.</span>';
+    const emptyText = isSolo() ? 'Your satchel is empty. Cities and Event Cards fill it.' : `${esc(h.name)}'s satchel is empty. Cities and Event Cards fill it.`;
+    els.satchelStrip.innerHTML = pills.length ? pills.join('') : `<span class="item-pill is-empty">${emptyText}</span>`;
   }
 
   function renderLog() {
@@ -847,26 +891,46 @@
 
   // ------------------------------------------------------------------ game setup
 
-  function newGame(setup) {
+  async function newGame(setup) {
     closeModal();
     hideVictory();
     clearSavedJourney();
     const run = ++runSeq;
     uidSeq = 0;
-    const count = setup.rivals + 1;
-    const remainingStarters = shuffle(STARTER_IDS.filter(id => id !== setup.starterId));
+    const humanTotal = setup.players;
+    const rivalTotal = setup.rivals;
+    const localPresets = PLAYER_PRESETS.slice(0, humanTotal);
+    const rivalPresets = humanTotal > 1 ? MULTI_RIVAL_PRESETS : PLAYER_PRESETS.slice(1);
+    const starterByHuman = [setup.starterId];
+    for (let i = 1; i < humanTotal; i++) {
+      const pool = STARTER_IDS.filter(id => !starterByHuman.includes(id));
+      const pick = await pickStarterPrompt(localPresets[i], i + 1, humanTotal, pool);
+      if (runSeq !== run) return;
+      starterByHuman.push(pick);
+    }
+    const remainingStarters = shuffle(STARTER_IDS.filter(id => !starterByHuman.includes(id)));
     const players = [];
-    for (let i = 0; i < count; i++) {
-      const preset = PLAYER_PRESETS[i];
-      const starterId = i === 0 ? setup.starterId : remainingStarters[i - 1];
+    localPresets.forEach((preset, i) => {
+      const starterId = starterByHuman[i];
       players.push({
-        id: i, name: preset.name, role: i === 0 ? 'You' : 'Rival', isHuman: i === 0,
+        id: i, name: preset.name, role: `Player ${i + 1}`, isHuman: true,
         color: preset.color, letter: preset.letter, starterId,
         team: [newEntry(starterId)], items: zeroItems(),
         pos: { type: 'main', node: 'pallet' },
         stats: { rolls: 0, caught: 0, battlesWon: 0 },
       });
-    }
+    });
+    rivalPresets.slice(0, rivalTotal).forEach((preset, j) => {
+      const id = humanTotal + j;
+      const starterId = remainingStarters[j];
+      players.push({
+        id, name: preset.name, role: 'Rival', isHuman: false,
+        color: preset.color, letter: preset.letter, starterId,
+        team: [newEntry(starterId)], items: zeroItems(),
+        pos: { type: 'main', node: 'pallet' },
+        stats: { rolls: 0, caught: 0, battlesWon: 0 },
+      });
+    });
     const ranked = players.map(p => ({ p, pp: getChip(p.starterId).pp, tie: Math.random() }));
     ranked.sort((a, b) => (a.pp - b.pp) || (a.tie - b.tie));
     const sorted = ranked.map(x => x.p);
@@ -898,9 +962,13 @@
     buildBoard();
     renderAll();
 
-    const startChip = getChip(players[0].starterId);
-    const rivalsText = sorted.filter(p => !p.isHuman).map(p => `${p.name} (${getChip(p.starterId).name})`).join(', ');
-    addLog(`Red chose ${startChip.name}. Rivals at the table: ${rivalsText}.`, 'info');
+    if (humanTotal === 1) {
+      const startChip = getChip(players[0].starterId);
+      const rivalsText = sorted.filter(p => !p.isHuman).map(p => `${p.name} (${getChip(p.starterId).name})`).join(', ');
+      addLog(`Red chose ${startChip.name}. Rivals at the table: ${rivalsText}.`, 'info');
+    } else {
+      addLog(`Players at the table: ${sorted.map(p => `${p.name} (${getChip(p.starterId).name})`).join(', ')}.`, 'info');
+    }
     addLog(`Turn order: ${sorted.map(p => `${p.name} · ${getChip(p.starterId).name} (${getChip(p.starterId).pp} PP)`).join(' → ')}. Lowest Power Points moves first.`, 'muted');
     addLog('The journey begins at Pallet Town.', 'gold');
     renderAll();
@@ -927,29 +995,53 @@
 
   function startHumanTurn(p) {
     if (!p || !p.isHuman) return;
-    saveJourney();
-    // Cinnabar gate: with 20+ PP, ask whether to enter the Indigo Plateau.
-    if (p.pos.type === 'main' && p.pos.node === 'cinnabar' && healthyPP(p) >= 20) {
+    const run = state.runId;
+    const gate = () => cinnabarGateIfReady(p, run);
+    if (humanCount() > 1) {
       state.phase = 'busy';
+      state.notice = 'Pass the device to the next player.';
       renderTurnCard();
-      const run = state.runId;
       (async () => {
-        const enter = await cinnabarGatePrompt(p, run);
+        await infoModal({
+          kicker: 'Pass the device',
+          title: `${esc(p.name)}'s turn`,
+          html: `<p class="modal-lead">Give the device to <strong>${esc(p.name)}</strong> (${esc(getChip(p.starterId).name)}). Tap the button when ${esc(p.name)} is ready to roll.</p>`,
+          button: `Start ${esc(p.name)}'s turn`,
+        });
         if (!alive(run)) return;
-        if (enter) {
-          addLog(`${p.name} steps onto the Indigo Plateau.`, 'gold');
-          p.pos = { type: 'hex', index: 11 };
-          updateTokens(p.id); updateActiveNode(); renderAll();
-          await sleep(320);
-          if (!alive(run)) return;
-          await takeTurn(run);
-        } else {
-          state.phase = 'awaitAction';
-          renderTurnCard();
-          updateActiveNode();
-        }
+        state.phase = 'awaitAction';
+        state.notice = null;
+        renderAll();
+        saveJourney();
+        gate();
       })();
+      return;
     }
+    saveJourney();
+    gate();
+  }
+
+  function cinnabarGateIfReady(p, run) {
+    // Cinnabar gate: with 20+ PP, ask whether to enter the Indigo Plateau.
+    if (!(p.pos.type === 'main' && p.pos.node === 'cinnabar' && healthyPP(p) >= 20)) return;
+    state.phase = 'busy';
+    renderTurnCard();
+    (async () => {
+      const enter = await cinnabarGatePrompt(p, run);
+      if (!alive(run)) return;
+      if (enter) {
+        addLog(isSolo() && p.isHuman ? 'You step onto the Indigo Plateau.' : `${p.name} steps onto the Indigo Plateau.`, 'gold');
+        p.pos = { type: 'hex', index: 11 };
+        updateTokens(p.id); updateActiveNode(); renderAll();
+        await sleep(320);
+        if (!alive(run)) return;
+        await takeTurn(run);
+      } else {
+        state.phase = 'awaitAction';
+        renderTurnCard();
+        updateActiveNode();
+      }
+    })();
   }
 
   function cinnabarGatePrompt(p, run) {
@@ -1006,7 +1098,7 @@
     state.dieValue = v;
     state.notice = null;
     setDieEl(els.die, v);
-    addLog(`${p.isHuman ? 'You' : p.name} rolled a ${v}.`, p.isHuman ? 'gold' : 'muted');
+    addLog(`${actor(p)} rolled a ${v}.`, p.isHuman ? 'gold' : 'muted');
     renderTurnCard();
     await sleep(130);
   }
@@ -1088,12 +1180,12 @@
 
     const roadTaken = forkIdx >= 0 && !(stopIndex >= 0 && stopIndex < forkIdx) ? forkChoice : null;
     const logRoad = () => {
-      if (roadTaken) addLog(`${p.isHuman ? 'You take' : p.name + ' takes'} the ${roadTaken === 'A' ? 'Mountain Road' : 'City Road'}.`, p.isHuman ? 'info' : 'muted');
+      if (roadTaken) addLog(`${actor(p)} ${agree(p, 'take', 'takes')} the ${roadTaken === 'A' ? 'Mountain Road' : 'City Road'}.`, p.isHuman ? 'info' : 'muted');
     };
 
     if (stopIndex >= 0 && battleOpp) {
       logRoad();
-      addLog(`${p.isHuman ? 'You stop' : p.name + ' stops'} at ${placeName(path[stopIndex])} to battle ${battleOpp.isHuman ? 'you' : battleOpp.name}.`, p.isHuman ? 'info' : 'muted');
+      addLog(`${actor(p)} ${agree(p, 'stop', 'stops')} at ${placeName(path[stopIndex])} to battle ${actorObj(battleOpp)}.`, p.isHuman ? 'info' : 'muted');
       const ok = await animateMainPath(p, path.slice(0, stopIndex + 1), run);
       if (!ok || !alive(run)) return;
       await runTrainerBattle(p, battleOpp, { context: 'pass' }, run);
@@ -1115,7 +1207,7 @@
       dest = nxt;
       guard++;
     }
-    if (extra.length) addLog(`${placeName(nominal)} was occupied, so ${p.isHuman ? 'you move' : p.name + ' moves'} ahead to ${placeName(dest)}.`, 'muted');
+    if (extra.length) addLog(`${placeName(nominal)} was occupied, so ${actorObj(p)} ${agree(p, 'move', 'moves')} ahead to ${placeName(dest)}.`, 'muted');
     const ok = await animateMainPath(p, path.concat(extra), run);
     if (!ok || !alive(run)) return;
     await resolveLanding(p, dest, run);
@@ -1224,13 +1316,13 @@
     // End-of-turn 20 PP check: go straight to Cinnabar (+2 Item Cards).
     if (p.pos.type === 'main' && p.pos.node !== 'cinnabar' && healthyPP(p) >= 20) {
       const pp = healthyPP(p);
-      addLog(`${p.isHuman ? 'You' : p.name} reached ${pp} Power Points! ${p.isHuman ? 'You head' : 'They head'} straight to Cinnabar Island.`, 'gold');
+      addLog(`${actor(p)} reached ${pp} Power Points! ${isSolo() && p.isHuman ? 'You head' : `${p.name} heads`} straight to Cinnabar Island.`, 'gold');
       p.pos = { type: 'main', node: 'cinnabar' };
       updateTokens(p.id); updateActiveNode(); renderAll();
       await sleep(460);
       if (!alive(run)) return;
       drawItems(p, 2, 'Cinnabar Island');
-      addLog(`${p.isHuman ? 'Your' : p.name + "'s"} team is ready for the Indigo Plateau next turn.`, 'gold');
+      addLog(`${actorPoss(p)} team is ready for the Indigo Plateau next turn.`, 'gold');
       renderAll();
     }
     if (!alive(run)) return;
@@ -1246,28 +1338,28 @@
     const node = NODES[nodeId];
     if (!node) return;
     if (node.type === 'start') {
-      addLog(`${p.isHuman ? 'You pass' : p.name + ' passes'} through Pallet Town.`, 'muted');
+      addLog(`${actor(p)} ${agree(p, 'pass', 'passes')} through Pallet Town.`, 'muted');
       return;
     }
     if (node.type === 'catch') {
-      addLog(`${p.isHuman ? 'You land' : p.name + ' lands'} on a ${COLOR_LABEL[node.color]} Catch ’em space at ${node.place}.`, p.isHuman ? 'info' : 'muted');
+      addLog(`${actor(p)} ${agree(p, 'land', 'lands')} on a ${COLOR_LABEL[node.color]} Catch ’em space at ${node.place}.`, p.isHuman ? 'info' : 'muted');
       await tryCatchAtNode(p, nodeId, run, { context: 'board' });
       return;
     }
     if (node.type === 'event') {
-      addLog(`${p.isHuman ? 'You land' : p.name + ' lands'} on an Event space at ${node.place}.`, p.isHuman ? 'info' : 'muted');
+      addLog(`${actor(p)} ${agree(p, 'land', 'lands')} on an Event space at ${node.place}.`, p.isHuman ? 'info' : 'muted');
       await resolveEvent(p, node.color, run);
       return;
     }
     if (node.gate) {
-      addLog(`${p.isHuman ? 'You land' : p.name + ' lands'} on Cinnabar Island.`, p.isHuman ? 'info' : 'muted');
+      addLog(`${actor(p)} ${agree(p, 'land', 'lands')} on Cinnabar Island.`, p.isHuman ? 'info' : 'muted');
       drawItems(p, node.items || 2, 'Cinnabar Island');
-      if (healthyPP(p) >= 20) addLog(`${p.isHuman ? 'Your' : p.name + "'s"} team has ${healthyPP(p)} PP. The Indigo Plateau opens on the next turn.`, 'gold');
-      else addLog(`${p.isHuman ? 'You need' : p.name + ' needs'} ${20 - healthyPP(p)} more Power Points to enter the Indigo Plateau.`, 'muted');
+      if (healthyPP(p) >= 20) addLog(`${actorPoss(p)} team has ${healthyPP(p)} PP. The Indigo Plateau opens on the next turn.`, 'gold');
+      else addLog(`${actor(p)} ${agree(p, 'need', 'needs')} ${20 - healthyPP(p)} more Power Points to enter the Indigo Plateau.`, 'muted');
       renderAll();
       return;
     }
-    addLog(`${p.isHuman ? 'You reach' : p.name + ' reaches'} ${node.name}.`, p.isHuman ? 'info' : 'muted');
+    addLog(`${actor(p)} ${agree(p, 'reach', 'reaches')} ${node.name}.`, p.isHuman ? 'info' : 'muted');
     if (node.center && hasKO(p)) {
       await resolveCenter(p, node, run);
       if (!alive(run)) return;
@@ -1320,7 +1412,7 @@
       }
       if (target) {
         target.ko = false;
-        addLog(`${p.isHuman ? 'You revived' : p.name + ' revived'} ${getChip(target.chipId).name} at ${node.name}.`, 'good');
+        addLog(`${actor(p)} revived ${getChip(target.chipId).name} at ${node.name}.`, 'good');
       }
       renderAll();
     } else {
@@ -1342,7 +1434,7 @@
 
   async function resolveHexLanding(p, idx, run) {
     const sp = HEX_SPACES[idx];
-    addLog(`${p.isHuman ? 'You land' : p.name + ' lands'} on ${sp.label} at the Indigo Plateau.`, p.isHuman ? 'info' : 'muted');
+    addLog(`${actor(p)} ${agree(p, 'land', 'lands')} on ${sp.label} at the Indigo Plateau.`, p.isHuman ? 'info' : 'muted');
     if (sp.type === 'final') {
       await runFinalBattle(p, run);
       return;
@@ -1360,7 +1452,7 @@
       await hexCatch(p, sp.color, run);
       return;
     }
-    addLog(`${p.isHuman ? 'You are' : p.name + ' is'} at Arrive from Island. Roll clockwise and aim for Final Battle by exact count.`, 'gold');
+    addLog(`${actor(p)} ${agree(p, 'are', 'is')} at Arrive from Island. Roll clockwise and aim for Final Battle by exact count.`, 'gold');
   }
 
   function boardChipCandidates(color) {
@@ -1409,7 +1501,7 @@
   async function hexCatch(p, color, run) {
     const cands = boardChipCandidates(color);
     if (!cands.length) {
-      addLog(`${p.isHuman ? 'You find' : 'There are'} no ${color} chips left on the board.`, 'muted');
+      addLog(`${actor(p)} ${agree(p, 'find', 'finds')} no ${color} chips left on the board.`, 'muted');
       return;
     }
     let nid;
@@ -1488,31 +1580,31 @@
     let res;
     if (p.isHuman) res = await humanCatchModal(p, chip, opts);
     else res = simulateCatchAI(p, chip, opts);
-    if (res.ball) addLog(`${p.isHuman ? 'You used' : p.name + ' used'} a ${ballName(res.ball)}${res.adjust ? ` (${res.adjust > 0 ? '+' : '−'}${Math.abs(res.adjust)})` : ''}.`, 'muted');
-    if (res.usedTime) addLog(`${p.isHuman ? 'You used' : p.name + ' used'} a Time Machine to reroll.`, 'muted');
+    if (res.ball) addLog(`${actor(p)} used a ${ballName(res.ball)}${res.adjust ? ` (${res.adjust > 0 ? '+' : '−'}${Math.abs(res.adjust)})` : ''}.`, 'muted');
+    if (res.usedTime) addLog(`${actor(p)} used a Time Machine to reroll.`, 'muted');
     return res;
   }
 
   async function tryCatchAtNode(p, nodeId, run, opts = {}) {
     const rec = state.boardChips[nodeId];
     if (!rec) {
-      addLog(`${p.isHuman ? 'You find' : p.name + ' finds'} an empty space — the chip is gone.`, 'muted');
+      addLog(`${actor(p)} ${agree(p, 'find', 'finds')} an empty space — the chip is gone.`, 'muted');
       return false;
     }
     const chip = getChip(rec.chipId);
     if (!rec.revealed) {
       rec.revealed = true;
       renderBoardChips();
-      addLog(`${p.isHuman ? 'You flip' : p.name + ' flips'} ${chip.name} (${chip.pp} PP · catch on ${CATCH_TEXT[chip.color]}) at ${placeName(nodeId)}.`, p.isHuman ? 'info' : 'muted');
+      addLog(`${actor(p)} ${agree(p, 'flip', 'flips')} ${chip.name} (${chip.pp} PP · catch on ${CATCH_TEXT[chip.color]}) at ${placeName(nodeId)}.`, p.isHuman ? 'info' : 'muted');
     } else {
-      addLog(`${p.isHuman ? 'You face' : p.name + ' faces'} ${chip.name} again at ${placeName(nodeId)}.`, 'muted');
+      addLog(`${actor(p)} ${agree(p, 'face', 'faces')} ${chip.name} again at ${placeName(nodeId)}.`, 'muted');
     }
     const res = await attemptCatch(p, chip, { context: opts.context || 'board', place: placeName(nodeId) }, run);
     if (!alive(run)) return false;
     if (res.caught) {
       addToTeam(p, chip.num);
       p.stats.caught++;
-      addLog(`${p.isHuman ? 'You caught' : p.name + ' caught'} ${chip.name}! +${chip.pp} PP while healthy.`, 'good');
+      addLog(`${actor(p)} caught ${chip.name}! +${chip.pp} PP while healthy.`, 'good');
       refillCatchNode(nodeId);
     } else {
       addLog(`${chip.name} broke free and stays face-up at ${placeName(nodeId)}.`, p.isHuman ? 'bad' : 'muted');
@@ -1524,14 +1616,14 @@
 
   async function tryCatchDungeon(p, chipId, run) {
     const chip = getChip(chipId);
-    addLog(`${p.isHuman ? 'You found' : p.name + ' found'} ${chip.name} in the Unknown Dungeon! It can only be caught on a 6.`, p.isHuman ? 'gold' : 'muted');
+    addLog(`${actor(p)} found ${chip.name} in the Unknown Dungeon! It can only be caught on a 6.`, p.isHuman ? 'gold' : 'muted');
     const res = await attemptCatch(p, chip, { context: 'dungeon', place: 'Unknown Dungeon' }, run);
     if (!alive(run)) return false;
     if (res.caught) {
       addToTeam(p, chip.num);
       p.stats.caught++;
       state.dungeon = state.dungeon.filter(id => id !== chipId);
-      addLog(`${p.isHuman ? 'You caught' : p.name + ' caught'} ${chip.name}! +${chip.pp} PP while healthy.`, 'gold');
+      addLog(`${actor(p)} caught ${chip.name}! +${chip.pp} PP while healthy.`, 'gold');
     } else {
       addLog(`${chip.name} slips back into the Unknown Dungeon.`, p.isHuman ? 'bad' : 'muted');
     }
@@ -1731,7 +1823,7 @@
   function reviveAtEvent(p, run) {
     return (async () => {
       if (!hasKO(p)) {
-        addLog(`${p.isHuman ? 'You have' : p.name + ' has'} no knocked-out Pokémon to revive.`, 'muted');
+        addLog(`${actor(p)} ${agree(p, 'have', 'has')} no knocked-out Pokémon to revive.`, 'muted');
         return;
       }
       let target;
@@ -1743,7 +1835,7 @@
       }
       if (target) {
         target.ko = false;
-        addLog(`${p.isHuman ? 'You revived' : p.name + ' revived'} ${getChip(target.chipId).name} with a Pokémon Center card.`, p.isHuman ? 'good' : 'muted');
+        addLog(`${actor(p)} revived ${getChip(target.chipId).name} with a Pokémon Center card.`, p.isHuman ? 'good' : 'muted');
       }
       renderAll();
     })();
@@ -1751,7 +1843,7 @@
 
   async function resolveEvent(p, color, run) {
     const key = drawEventKey();
-    addLog(`${p.isHuman ? 'You draw' : p.name + ' draws'} an Event Card: ${EVENT_DEFS[key].name}.`, p.isHuman ? 'gold' : 'muted');
+    addLog(`${actor(p)} ${agree(p, 'draw', 'draws')} an Event Card: ${EVENT_DEFS[key].name}.`, p.isHuman ? 'gold' : 'muted');
     if (p.isHuman) {
       await eventRevealModal(key);
       if (!alive(run)) return;
@@ -1820,7 +1912,7 @@
       const chip = getChip(rec.chipId);
       addToTeam(p, chip.num);
       p.stats.caught++;
-      addLog(`${p.isHuman ? 'You took' : p.name + ' took'} ${chip.name} (${chip.pp} PP) with a Chance Card!`, p.isHuman ? 'good' : 'muted');
+      addLog(`${actor(p)} took ${chip.name} (${chip.pp} PP) with a Chance Card!`, p.isHuman ? 'good' : 'muted');
       refillCatchNode(nodeId);
       renderBoardChips();
       if (p.isHuman) {
@@ -1839,7 +1931,7 @@
   async function resolveLetsFight(p, run) {
     const foes = state.players.filter(q => q.id !== p.id && hasHealthy(q));
     if (!foes.length) {
-      addLog(`${p.isHuman ? 'You have' : p.name + ' has'} no one to fight.`, 'muted');
+      addLog(`${actor(p)} ${agree(p, 'have', 'has')} no one to fight.`, 'muted');
       return;
     }
     let target;
@@ -1863,9 +1955,7 @@
       target = foes.slice().sort((a, b) => itemTotal(b) - itemTotal(a) || healthyPP(a) - healthyPP(b))[0];
     }
     if (!target) return;
-    if (p.isHuman) addLog(`You challenge ${target.name} to a battle!`, 'info');
-    else if (target.isHuman) addLog(`${p.name} challenges you to a battle!`, 'bad');
-    else addLog(`${p.name} challenges ${target.name} to a battle!`, 'muted');
+    addLog(`${actor(p)} ${agree(p, 'challenge', 'challenges')} ${actorObj(target)} to a battle!`, p.isHuman ? 'info' : (target.isHuman ? 'bad' : 'muted'));
     renderAll();
     await runTrainerBattle(p, target, { context: 'event' }, run);
   }
@@ -2127,9 +2217,9 @@
     winner.stats.battlesWon++;
     const wc = getChip(winEntry.chipId);
     const lc = getChip(loseEntry.chipId);
-    if (winner.isHuman) addLog(`Your ${wc.name} won the battle! ${loser.name}'s ${lc.name} is knocked out.`, 'good');
-    else if (loser.isHuman) addLog(`${winner.name}'s ${wc.name} beat your ${lc.name}. Your ${lc.name} is knocked out.`, 'bad');
-    else addLog(`${winner.name}'s ${wc.name} beat ${loser.name}'s ${lc.name}. ${lc.name} is knocked out.`, 'muted');
+    if (winner.isHuman && isSolo()) addLog(`Your ${wc.name} won the battle! ${loser.name}'s ${lc.name} is knocked out.`, 'good');
+    else if (loser.isHuman && isSolo()) addLog(`${winner.name}'s ${wc.name} beat your ${lc.name}. Your ${lc.name} is knocked out.`, 'bad');
+    else addLog(`${winner.name}'s ${wc.name} beat ${loser.name}'s ${lc.name}. ${lc.name} is knocked out.`, winner.isHuman ? 'good' : 'muted');
     stealItems(winner, loser, 2);
   }
 
@@ -2158,6 +2248,24 @@
 
   async function runTrainerBattle(attacker, defender, opts, run) {
     if (!hasHealthy(attacker) || !hasHealthy(defender)) return { cancelled: true };
+    const shared = humanCount() > 1;
+    const c = cur();
+    let deviceId = c ? c.id : null;
+    const passTo = async (target, html) => {
+      if (!shared || deviceId === target.id) return true;
+      await infoModal({
+        kicker: 'Pass the device',
+        title: `Give the device to ${esc(target.name)}`,
+        html,
+        button: `I'm ${esc(target.name)} — ready`,
+      });
+      deviceId = target.id;
+      return alive(run);
+    };
+    if (shared && defender.isHuman && !attacker.isHuman) {
+      const ok = await passTo(defender, `<p class="modal-lead"><strong>${esc(attacker.name)}</strong> challenges <strong>${esc(defender.name)}</strong> to a battle. Hand the device to <strong>${esc(defender.name)}</strong>.</p>`);
+      if (!ok) return { cancelled: true };
+    }
     // AI defender may stop the battle with a Poké Doll before any dice are rolled.
     if (!defender.isHuman && defender.items.doll > 0 && aiUsesDoll(defender, attacker)) {
       defender.items.doll--;
@@ -2167,7 +2275,7 @@
         await infoModal({
           kicker: 'Poké Doll',
           title: 'The battle is called off!',
-          html: `<p class="modal-lead"><strong>${esc(defender.name)}</strong> used a Poké Doll. Your challenge ends before any dice are rolled.</p>`,
+          html: `<p class="modal-lead"><strong>${esc(defender.name)}</strong> used a Poké Doll. ${shared ? `${esc(attacker.name)}'s` : 'Your'} challenge ends before any dice are rolled.</p>`,
           button: 'Continue',
         });
         if (!alive(run)) return { cancelled: true };
@@ -2176,6 +2284,8 @@
     }
     // Human defender with a Poké Doll may choose to stop the fight.
     if (defender.isHuman && defender.items.doll > 0) {
+      const ok = await passTo(defender, `<p class="modal-lead"><strong>${esc(attacker.name)}</strong> challenges <strong>${esc(defender.name)}</strong> to a battle. Hand the device to <strong>${esc(defender.name)}</strong>.</p>`);
+      if (!ok) return { cancelled: true };
       const choice = await promptChoice({
         kicker: 'Trainer battle',
         title: `${esc(attacker.name)} challenges you!`,
@@ -2188,13 +2298,18 @@
       if (!alive(run)) return { cancelled: true };
       if (choice === 'doll') {
         defender.items.doll--;
-        addLog(`You used a Poké Doll to stop ${attacker.name}'s challenge.`, 'muted');
+        addLog(`${actor(defender)} used a Poké Doll to stop ${actorPoss(attacker)} challenge.`, 'muted');
         renderAll();
         return { cancelled: true };
       }
     }
     let result;
-    if (attacker.isHuman || defender.isHuman) {
+    if (attacker.isHuman && defender.isHuman) {
+      const ok = await passTo(attacker, `<p class="modal-lead"><strong>${esc(defender.name)}</strong> wants to battle. Hand the device to <strong>${esc(attacker.name)}</strong> to pick a fighter in secret.</p>`);
+      if (!ok) return { cancelled: true };
+      result = await localBattleModal(attacker, defender, opts);
+      if (!alive(run)) return { cancelled: true };
+    } else if (attacker.isHuman || defender.isHuman) {
       const h = attacker.isHuman ? attacker : defender;
       const foe = attacker.isHuman ? defender : attacker;
       result = await humanBattleModal({ h, foe, kind: 'trainer', attacker, defender, opts });
@@ -2206,6 +2321,200 @@
     applyTrainerBattle(result, attacker, defender);
     renderAll();
     return result;
+  }
+
+  // Human vs human battle on one device: both trainers pick in secret, then the dice are rolled in the open.
+  function pickFighterModal(player, { kicker, title, lead, confirm = 'Lock in fighter' }) {
+    return new Promise(resolve => {
+      const healthy = player.team.filter(e => !e.ko);
+      if (!healthy.length) { resolve(null); return; }
+      let entry = healthy.length === 1 ? healthy[0] : null;
+      const selected = [];
+      const html = `<span class="modal-kicker">${kicker}</span>
+        <h2 class="modal-title">${title}</h2>
+        <p class="modal-lead">${lead}</p>
+        <div class="battle-board battle-board--single">
+          <section class="fighter fighter--you">
+            <div class="fighter-head"><span class="fighter-dot" style="--player:${player.color}">${esc(player.letter)}</span><div><b>${esc(player.name)}</b><small>Choose in secret</small></div></div>
+            <div class="fighter-mon" id="pickMon"></div>
+            <ul class="fighter-team" id="pickTeam" aria-label="Healthy Pokémon">
+              ${healthy.map(e => {
+                const s = getChip(e.chipId);
+                const evo = evoBonus(player, e.chipId);
+                return `<li><button type="button" data-uid="${e.uid}"><span class="mon-dot c-${s.color}">${esc(monLetter(s))}</span><span class="ft-name">${esc(s.name)}</span><span class="ft-stat">ATK ${s.strength + evo}${evo ? ` (+${evo})` : ''}</span></button></li>`;
+              }).join('')}
+            </ul>
+            <div class="bonus-box">
+              <div class="bonus-head"><span>Attack Bonus cards</span><small>Up to 2</small></div>
+              <div class="bonus-chips" id="pickBonusChips"></div>
+              <div class="bonus-selected" id="pickBonusSelected"></div>
+            </div>
+          </section>
+        </div>
+        <div class="modal-actions"><button type="button" class="btn btn-primary btn-lilita" id="pickConfirm" disabled>${confirm}</button></div>`;
+      openModal(html, { cardClass: 'modal-battle', esc: null });
+      function refresh() {
+        const monEl = $('#pickMon');
+        if (monEl) {
+          if (entry) { monEl.className = 'fighter-mon'; monEl.innerHTML = fighterMonHTML(player, entry); }
+          else { monEl.className = 'fighter-mon is-empty'; monEl.textContent = 'Choose a healthy Pokémon below.'; }
+        }
+        $$('#pickTeam button').forEach(b => {
+          b.classList.toggle('is-selected', !!entry && Number(b.dataset.uid) === entry.uid);
+        });
+        const chipsEl = $('#pickBonusChips');
+        const selEl = $('#pickBonusSelected');
+        if (chipsEl && selEl) {
+          const avail = ['atk5', 'atk4', 'atk3', 'atk2', 'atk1'].filter(k => player.items[k] > 0);
+          if (!avail.length) {
+            chipsEl.innerHTML = '<span class="bonus-empty">No Attack Bonus cards in the satchel. You can still battle without them.</span>';
+          } else {
+            chipsEl.innerHTML = avail.map(k => {
+              const owned = player.items[k];
+              const picked = selected.filter(x => x === k).length;
+              const disabled = picked >= owned || selected.length >= 2;
+              return `<button type="button" class="bonus-chip${picked > 0 ? ' is-picked' : ''}" data-bonus="${k}" ${disabled ? 'disabled' : ''}>${ITEM_DEFS[k].short}${owned > 1 ? ` ×${owned}` : ''}</button>`;
+            }).join('');
+            $$('[data-bonus]', chipsEl).forEach(btn => btn.addEventListener('click', () => {
+              if (selected.length >= 2) return;
+              const k = btn.dataset.bonus;
+              if (selected.filter(x => x === k).length >= player.items[k]) return;
+              selected.push(k);
+              refresh();
+            }));
+          }
+          selEl.innerHTML = selected.length
+            ? `Selected: ${selected.map((k, i) => `<strong>${ITEM_DEFS[k].short}</strong><button type="button" class="bonus-remove" data-remove="${i}" aria-label="Remove ${ITEM_DEFS[k].short}">×</button>`).join(' ')} <span>· +${bonusSum(selected)} total</span>`
+            : 'No bonus cards selected.';
+          $$('[data-remove]', selEl).forEach(btn => btn.addEventListener('click', () => {
+            selected.splice(Number(btn.dataset.remove), 1);
+            refresh();
+          }));
+        }
+        const confirmBtn = $('#pickConfirm');
+        if (confirmBtn) confirmBtn.disabled = !entry;
+      }
+      $$('#pickTeam button').forEach(btn => btn.addEventListener('click', () => {
+        const e = player.team.find(x => x.uid === Number(btn.dataset.uid));
+        if (!e || e.ko) return;
+        entry = e;
+        refresh();
+      }));
+      const confirmBtn = $('#pickConfirm');
+      if (confirmBtn) confirmBtn.addEventListener('click', () => {
+        if (!entry) return;
+        const result = { entry, bonuses: selected.slice() };
+        closeModal();
+        resolve(result);
+      });
+      refresh();
+    });
+  }
+
+  function localBattleModal(attacker, defender, opts = {}) {
+    const run = state.runId;
+    return (async () => {
+      const kicker = opts.context === 'event' ? "Let's Fight! · Trainer battle" : 'Passing battle';
+      const aLoad = await pickFighterModal(attacker, {
+        kicker, title: `${esc(attacker.name)}, pick your fighter`,
+        lead: `Choose a healthy Pokémon and up to two Attack Bonus cards. Choose in secret — ${esc(defender.name)} picks after you. Higher total wins; ties reroll.`,
+      });
+      if (!alive(run) || !aLoad) return { cancelled: true };
+      await infoModal({
+        kicker: 'Pass the device',
+        title: `Give the device to ${esc(defender.name)}`,
+        html: `<p class="modal-lead"><strong>${esc(attacker.name)}</strong> has locked in a fighter and Attack Bonus cards in secret. Hand the device to <strong>${esc(defender.name)}</strong>.</p>`,
+        button: `I'm ${esc(defender.name)} — ready`,
+      });
+      if (!alive(run)) return { cancelled: true };
+      const dLoad = await pickFighterModal(defender, {
+        kicker, title: `${esc(defender.name)}, pick your fighter`,
+        lead: `${esc(attacker.name)} has already chosen in secret. Choose a healthy Pokémon and up to two Attack Bonus cards. Higher total wins; ties reroll.`,
+      });
+      if (!alive(run) || !dLoad) return { cancelled: true };
+      return new Promise(resolve => {
+        consumeBonuses(attacker, aLoad.bonuses);
+        consumeBonuses(defender, dLoad.bonuses);
+        const aBase = battleBase(attacker, aLoad.entry) + bonusSum(aLoad.bonuses);
+        const dBase = battleBase(defender, dLoad.entry) + bonusSum(dLoad.bonuses);
+        const bonusLine = load => (load.bonuses.length ? `Attack Bonus used: ${load.bonuses.map(k => ITEM_DEFS[k].short).join(', ')}.` : 'No Attack Bonus cards used.');
+        const html = `<span class="modal-kicker">${kicker}</span>
+          <h2 class="modal-title">${esc(attacker.name)} vs ${esc(defender.name)}</h2>
+          <p class="modal-lead">Both fighters are locked in. Roll the dice — higher total wins; ties reroll.</p>
+          <div class="battle-board">
+            <section class="fighter fighter--you">
+              <div class="fighter-head"><span class="fighter-dot" style="--player:${attacker.color}">${esc(attacker.letter)}</span><div><b>${esc(attacker.name)}</b><small>Attacker</small></div></div>
+              <div class="fighter-mon">${fighterMonHTML(attacker, aLoad.entry)}</div>
+              <p class="foe-note">${bonusLine(aLoad)}</p>
+            </section>
+            <div class="battle-vs" aria-hidden="true"><span>VS</span></div>
+            <section class="fighter fighter--foe">
+              <div class="fighter-head"><span class="fighter-dot" style="--player:${defender.color}">${esc(defender.letter)}</span><div><b>${esc(defender.name)}</b><small>Defender</small></div></div>
+              <div class="fighter-mon">${fighterMonHTML(defender, dLoad.entry)}</div>
+              <p class="foe-note">${bonusLine(dLoad)}</p>
+            </section>
+          </div>
+          <div class="battle-roll-panel">
+            <div class="battle-dice-pair">
+              <div class="roll-box"><span>${esc(attacker.name)}'s roll</span><div class="big-die is-waiting" id="battleYouDie">${pipHTML(1)}</div></div>
+              <div class="roll-box"><span>${esc(defender.name)}'s roll</span><div class="big-die is-waiting" id="battleFoeDie">${pipHTML(1)}</div></div>
+            </div>
+            <div class="battle-readout" id="battleReadout"></div>
+          </div>
+          <div class="battle-result" id="battleResult" hidden></div>
+          <div class="modal-actions" id="battleActions"><button type="button" class="btn btn-primary btn-lilita" id="battleRollBtn" data-autofocus>Roll dice</button></div>`;
+        openModal(html, { cardClass: 'modal-battle', esc: null });
+        let stage = 'choose';
+        const rollBtn = $('#battleRollBtn');
+        if (rollBtn) rollBtn.addEventListener('click', async () => {
+          if (stage !== 'choose') return;
+          stage = 'rolling';
+          rollBtn.disabled = true;
+          const youEl = $('#battleYouDie');
+          const foeEl = $('#battleFoeDie');
+          if (youEl) youEl.classList.remove('is-waiting');
+          if (foeEl) foeEl.classList.remove('is-waiting');
+          const rd = $('#battleReadout');
+          let aRoll, dRoll, aTotal, dTotal;
+          while (true) {
+            aRoll = d6(); dRoll = d6();
+            aTotal = aBase + aRoll; dTotal = dBase + dRoll;
+            await Promise.all([animateDieEl(youEl, aRoll, 560), animateDieEl(foeEl, dRoll, 520)]);
+            if (rd) rd.innerHTML = `<span class="tag tag-you">${esc(attacker.name)}</span><strong>${esc(getChip(aLoad.entry.chipId).name)}: ${aTotal}</strong> <span style="color:#7b8799">(base ${battleBase(attacker, aLoad.entry)} + bonus ${bonusSum(aLoad.bonuses)} + die ${aRoll})</span><br><span class="tag tag-foe">${esc(defender.name)}</span><strong>${esc(getChip(dLoad.entry.chipId).name)}: ${dTotal}</strong> <span style="color:#7b8799">(base ${battleBase(defender, dLoad.entry)} + bonus ${bonusSum(dLoad.bonuses)} + die ${dRoll})</span>`;
+            if (aTotal !== dTotal) break;
+            if (rd) rd.innerHTML += `<br><strong>Tie at ${aTotal}!</strong> Rerolling both dice…`;
+            await sleep(820);
+            if (!alive(run)) return;
+          }
+          stage = 'result';
+          const attackerWon = aTotal > dTotal;
+          const winner = attackerWon ? attacker : defender;
+          const winName = getChip((attackerWon ? aLoad : dLoad).entry.chipId).name;
+          const loseName = getChip((attackerWon ? dLoad : aLoad).entry.chipId).name;
+          const resEl = $('#battleResult');
+          if (resEl) {
+            resEl.hidden = false;
+            resEl.className = `battle-result${attackerWon ? '' : ' is-loss'}`;
+            resEl.innerHTML = attackerWon
+              ? `<b>${esc(attacker.name)} wins the battle!</b><small>${esc(winName)} ${aTotal} vs ${esc(loseName)} ${dTotal}. ${esc(loseName)} is knocked out, and ${esc(attacker.name)} takes up to 2 random Item Cards.</small>`
+              : `<b>${esc(defender.name)} wins the battle!</b><small>${esc(winName)} ${dTotal} vs ${esc(loseName)} ${aTotal}. ${esc(loseName)} is knocked out, and ${esc(defender.name)} takes up to 2 random Item Cards.</small>`;
+          }
+          const actions = $('#battleActions');
+          if (actions) {
+            actions.innerHTML = `<button type="button" class="btn btn-primary btn-lilita" id="battleDone">Continue</button>`;
+            const done = $('#battleDone');
+            if (done) {
+              done.focus({ preventScroll: true });
+              done.addEventListener('click', () => {
+                if (stage !== 'result') return;
+                closeModal();
+                resolve({ winnerId: winner.id, attackerEntry: aLoad.entry, defenderEntry: dLoad.entry, humanRoll: aRoll, foeRoll: dRoll, humanTotal: aTotal, foeTotal: dTotal });
+              });
+            }
+          }
+        });
+      });
+    })();
   }
 
   // ------------------------------------------------------------------ final battle
@@ -2243,13 +2552,13 @@
     if (!result) return;
     if (result.win) {
       p.stats.battlesWon++;
-      addLog(`${p.isHuman ? 'You' : p.name} defeated ${rival.name}'s ${rival.mon} and became the Pokémon Master!`, 'gold');
+      addLog(`${actor(p)} defeated ${rival.name}'s ${rival.mon} and became the Pokémon Master!`, 'gold');
       endGame(p, rival, result);
       return;
     }
     if (result.entry) result.entry.ko = true;
     const lostName = result.entry ? getChip(result.entry.chipId).name : 'fighter';
-    addLog(`${p.isHuman ? 'Your' : p.name + "'s"} ${lostName} was knocked out by ${rival.name}'s ${rival.mon}. ${p.isHuman ? 'You return' : 'They return'} to Cinnabar Island.`, p.isHuman ? 'bad' : 'muted');
+    addLog(`${actorPoss(p)} ${lostName} was knocked out by ${rival.name}'s ${rival.mon}. ${isSolo() && p.isHuman ? 'You return' : `${p.name} returns`} to Cinnabar Island.`, p.isHuman ? 'bad' : 'muted');
     p.pos = { type: 'main', node: 'cinnabar' };
     updateTokens(p.id); updateActiveNode(); renderAll();
     await sleep(460);
@@ -2275,6 +2584,7 @@
 
   function showVictory(winner, rival) {
     const isHuman = winner.isHuman;
+    const solo = isSolo();
     els.victoryLayer.classList.toggle('is-loss', !isHuman);
     const colors = ['#ffcb2f', '#e24d3d', '#3b7bd5', '#e7539b', '#35935c', '#fff5dc', '#ffb23e'];
     const confetti = isHuman ? Array.from({ length: 28 }, (_, i) => {
@@ -2285,10 +2595,14 @@
       const rot = Math.round(Math.random() * 180);
       return `<i style="--x:${x}%;--c:${c};--dur:${dur}s;--delay:${delay}s;--r:${rot}deg"></i>`;
     }).join('') : '';
-    const title = isHuman ? 'You are the Pokémon Master!' : `${esc(winner.name)} is the Pokémon Master.`;
-    const text = isHuman
+    const title = isHuman && solo ? 'You are the Pokémon Master!' : `${esc(winner.name)} is the Pokémon Master.`;
+    const text = isHuman && solo
       ? `Red defeated ${esc(rival.name)}'s ${esc(rival.mon)} at the Indigo Plateau and claimed the title. The whole of Kanto is cheering.`
-      : `${esc(winner.name)} defeated ${esc(rival.name)}'s ${esc(rival.mon)} at the Indigo Plateau. Your journey ends here — but Kanto is still calling.`;
+      : (isHuman
+        ? `${esc(winner.name)} defeated ${esc(rival.name)}'s ${esc(rival.mon)} at the Indigo Plateau and claimed the title. The whole of Kanto is cheering.`
+        : (solo
+          ? `${esc(winner.name)} defeated ${esc(rival.name)}'s ${esc(rival.mon)} at the Indigo Plateau. Your journey ends here — but Kanto is still calling.`
+          : `${esc(winner.name)} defeated ${esc(rival.name)}'s ${esc(rival.mon)} at the Indigo Plateau and claimed the title. Start a new journey to try again.`));
     const stats = [
       { n: winner.stats.caught, label: 'Pokémon caught' },
       { n: winner.stats.battlesWon, label: 'Battles won' },
@@ -2320,28 +2634,30 @@
 
   async function openSatchel() {
     if (!state || !state.players || !state.players.length) return;
-    const h = humanPlayer();
+    const h = railPlayer();
     if (!h) return;
-    const myTurn = !state.over && state.phase === 'awaitAction' && state.current === h.id;
+    const myTurn = !state.over && state.phase === 'awaitAction' && state.current === h.id && h.isHuman;
     const action = await new Promise(resolve => {
       const owned = ITEM_KEYS.filter(k => h.items[k] > 0);
       const listHTML = owned.length
         ? owned.map(k => `<div class="satchel-row"><span class="item-pill"><i style="--dot:${ITEM_DEFS[k].dot}"></i>${ITEM_DEFS[k].name}<b>×${h.items[k]}</b></span><span class="satchel-desc">${esc(ITEM_DEFS[k].desc)}</span></div>`).join('')
-        : '<p class="bonus-empty">Your satchel is empty. Cities, towns and Event Cards fill it.</p>';
+        : `<p class="bonus-empty">${isSolo() ? 'Your' : esc(`${h.name}'s`)} satchel is empty. Cities, towns and Event Cards fill it.</p>`;
+      const potionHint = isSolo() ? '<p class="satchel-hint">Potions can be used at the start of your turn, before you roll.</p>' : '<p class="satchel-hint">Potions can be used at the start of a turn, before the roll.</p>';
+      const flyHint = isSolo() ? '<p class="satchel-hint">Fly can be used at the start of your turn, before you roll.</p>' : '<p class="satchel-hint">Fly can be used at the start of a turn, before the roll.</p>';
       const kos = h.team.filter(e => e.ko);
       const potionHTML = (h.items.potion > 0 && kos.length && myTurn)
         ? `<div class="satchel-action-group"><h4>Potion — revive one Pokémon</h4><div class="satchel-targets">${kos.map(e => {
             const chip = getChip(e.chipId);
             return `<button type="button" class="btn btn-secondary btn-small satchel-use" data-potion="${e.uid}"><span class="mon-dot c-${chip.color}">${esc(monLetter(chip))}</span> Revive ${esc(chip.name)} (+${chip.pp} PP)</button>`;
           }).join('')}</div></div>`
-        : (h.items.potion > 0 && kos.length ? '<p class="satchel-hint">Potions can be used at the start of your turn, before you roll.</p>' : '');
+        : (h.items.potion > 0 && kos.length ? potionHint : '');
       const flyCities = FLY_CITIES.filter(nid => nid === 'cinnabar' || !state.players.some(q => q.id !== h.id && q.pos.type === 'main' && q.pos.node === nid));
       const flyHTML = h.items.fly > 0
         ? (myTurn
           ? `<div class="satchel-action-group"><h4>Fly — visit a city instead of rolling</h4><p class="satchel-hint">Using Fly ends your turn after the city’s effect. Occupied cities cannot be chosen; Cinnabar Island is always open.</p><div class="satchel-targets satchel-targets--grid">${flyCities.map(nid => `<button type="button" class="btn btn-secondary btn-small satchel-use" data-fly="${nid}" aria-label="Fly to ${esc(NODES[nid].name)}">${esc(NODES[nid].name)}</button>`).join('')}</div></div>`
-          : '<p class="satchel-hint">Fly can be used at the start of your turn, before you roll.</p>')
+          : flyHint)
         : '';
-      const html = `<span class="modal-kicker">Your satchel</span>
+      const html = `<span class="modal-kicker">${isSolo() ? 'Your satchel' : esc(`${h.name}'s satchel`)}</span>
         <h2 class="modal-title">Items &amp; supplies</h2>
         <p class="modal-lead"><strong>${itemTotal(h)} of 7</strong> item cards. Poké Balls and Attack Bonus cards are offered when you catch or battle. Potion and Fly can be used from here.</p>
         <div class="satchel-list">${listHTML}</div>
@@ -2354,14 +2670,15 @@
       $$('[data-fly]', els.modalLayer).forEach(btn => btn.addEventListener('click', () => { closeModal(); resolve({ type: 'fly', city: btn.dataset.fly }); }));
     });
     if (!action || !state) return;
-    const h2 = humanPlayer();
-    if (!h2) return;
+    const h2 = railPlayer();
+    if (!h2 || !h2.isHuman) return;
     if (action.type === 'potion') {
+      if (!(state.phase === 'awaitAction' && state.current === h2.id)) return;
       const entry = h2.team.find(e => e.uid === action.uid);
       if (!entry || !entry.ko || h2.items.potion <= 0) return;
       entry.ko = false;
       h2.items.potion--;
-      addLog(`You used a Potion to revive ${getChip(entry.chipId).name}.`, 'good');
+      addLog(`${actor(h2)} used a Potion to revive ${getChip(entry.chipId).name}.`, 'good');
       renderAll();
       return;
     }
@@ -2374,7 +2691,7 @@
       const run = state.runId;
       h2.items.fly--;
       state.phase = 'busy';
-      addLog(`You used Fly and soared to ${NODES[dest].name}.`, 'gold');
+      addLog(`${actor(h2)} used Fly and soared to ${NODES[dest].name}.`, 'gold');
       h2.pos = { type: 'main', node: dest };
       updateTokens(h2.id); updateActiveNode(); renderAll();
       await sleep(500);
@@ -2399,6 +2716,7 @@
             <li>If your landing space is occupied, move on to the next empty space. Only Cinnabar Island and Pallet Town can hold more than one mover.</li>
             <li>If you pass a lone rival on a space, you may stop on their space to battle instead of resolving the landing space.</li>
             <li>You may fly to an unoccupied city with a Fly card instead of rolling — from the main road or the Indigo Plateau. That ends your turn after the city effect.</li>
+            <li><strong>Sharing one device.</strong> Choose 2–4 players on the start screen. Each player picks a starter, then the device is passed at the start of every turn. Battles between players use secret picks; the game tells you when to pass the device.</li>
           </ul>
           <h4>Spaces</h4>
           <ul>
@@ -2407,7 +2725,7 @@
             <li><strong>Cities and towns.</strong> Draw 2 Item Cards. Cerulean and Vermilion have a Pokémon Center: revive one Pokémon, or take the dice challenge and roll a 1 or 6 to revive all of them.</li>
             <li><strong>Cinnabar Island.</strong> Draw 2 Item Cards. With 20 PP at the end of a turn you are brought here; on your next turn you may enter the Indigo Plateau.</li>
           </ul>
-          <div class="rules-callout"><strong>Table notes.</strong> Trainer trades are left out of this digital table, and the Event deck uses the 44 cards active here. If a draw would take you past 7 items, the extras are discarded automatically. Rivals use Potions when needed but never use Fly cards. Time Machine only rerolls a failed catch attempt. Your journey is saved in this browser at the start of each turn. Use Continue journey when you return. Turn speed (Normal, Fast or Instant) can be changed at any time in the turn panel; it does not change the rules.</div>`,
+          <div class="rules-callout"><strong>Table notes.</strong> Trainer trades are left out of this digital table, and the Event deck uses the 44 cards active here. If a draw would take you past 7 items, the extras are discarded automatically. Computer rivals use Potions when needed but never use Fly cards. Time Machine only rerolls a failed catch attempt. The game is saved in this browser at the start of each human turn. Use Continue journey when you return. Turn speed (Normal, Fast or Instant) can be changed at any time in the turn panel; it does not change the rules.</div>`,
       },
       {
         id: 'catching', label: 'Catching', html: `
@@ -2463,7 +2781,7 @@
             <li>Ties are rerolled. Win and the game is yours.</li>
             <li>Lose: your fighting Pokémon is knocked out and you return to Cinnabar Island. If your healthy team still has 20 PP, you can try again next turn; otherwise keep travelling, catching and reviving.</li>
           </ul>
-          <p>In this digital table the other trainers are handled automatically. If a rival reaches the Final Battle and wins, the game ends and your journey is over.</p>`,
+          <p>Computer rivals are handled automatically: when one reaches the Final Battle, the dice roll themselves. If any other trainer wins the Final Battle, the game ends.</p>`,
       },
       {
         id: 'items', label: 'Items & events', html: `
@@ -2513,41 +2831,44 @@
     if (n === 2) return 'Misty and Brock travel with you, choosing from the other starters.';
     return 'Misty, Brock and Erika travel with you, choosing from the other starters.';
   }
+  function maxRivalsFor(players) { return players === 1 ? 3 : 4 - players; }
+  function minRivalsFor(players) { return players === 1 ? 1 : 0; }
+  function tableNote(players, rivals) {
+    if (players === 1) return rivalNote(rivals);
+    const names = PLAYER_PRESETS.slice(0, players).map(p => p.name);
+    const who = names.length === 2 ? `${names[0]} and ${names[1]}` : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+    let text = `${who} share one device and take turns.`;
+    if (rivals === 1) text += ` ${MULTI_RIVAL_PRESETS[0].name} is a computer rival.`;
+    else if (rivals > 1) {
+      const rn = MULTI_RIVAL_PRESETS.slice(0, rivals).map(p => p.name);
+      text += ` ${rn.slice(0, -1).join(', ')} and ${rn[rn.length - 1]} are computer rivals.`;
+    } else text += ' No computer rivals.';
+    return text;
+  }
+  function starterCardHTML(id, selected = false) {
+    const chip = getChip(id);
+    const theme = STARTER_THEMES[id];
+    return `<button type="button" class="starter-card${selected ? ' is-selected' : ''}" data-starter="${id}" aria-pressed="${selected}"${selected ? ' data-autofocus' : ''}>
+      <span class="starter-check" aria-hidden="true">✓</span>
+      <span class="starter-top">
+        <span class="starter-orb" style="--orb:${theme.orb};--orb-light:${theme.light};--orb-dark:${theme.dark}" aria-hidden="true">${esc(monLetter(chip))}</span>
+        <span><span class="starter-name" style="display:block">${esc(chip.name)}</span><span class="starter-move" style="display:block">${esc(chip.attack)}</span></span>
+      </span>
+      <span class="starter-stats"><span class="stat-pill stat-pill--pp">${chip.pp} Power Points</span><span class="stat-pill">ATK ${chip.strength}</span></span>
+    </button>`;
+  }
 
-  function openSetup() {
+  // Shared-device games: each human player picks a starter after the first player.
+  function pickStarterPrompt(preset, index, total, pool) {
     return new Promise(resolve => {
-      let starter = '025';
-      let rivals = 2;
-      const cards = STARTER_IDS.map(id => {
-        const chip = getChip(id);
-        const theme = STARTER_THEMES[id];
-        const selected = id === starter;
-        return `<button type="button" class="starter-card${selected ? ' is-selected' : ''}" data-starter="${id}" aria-pressed="${selected}"${selected ? ' data-autofocus' : ''}>
-          <span class="starter-check" aria-hidden="true">✓</span>
-          <span class="starter-top">
-            <span class="starter-orb" style="--orb:${theme.orb};--orb-light:${theme.light};--orb-dark:${theme.dark}" aria-hidden="true">${esc(monLetter(chip))}</span>
-            <span><span class="starter-name" style="display:block">${esc(chip.name)}</span><span class="starter-move" style="display:block">${esc(chip.attack)}</span></span>
-          </span>
-          <span class="starter-stats"><span class="stat-pill stat-pill--pp">${chip.pp} Power Points</span><span class="stat-pill">ATK ${chip.strength}</span></span>
-        </button>`;
-      }).join('');
-      const html = `<span class="modal-kicker">Pokémon Master Trainer · 1999 table</span>
+      let starter = pool[0];
+      const html = `<span class="modal-kicker">Player ${index} of ${total} · Pass the device to ${esc(preset.name)}</span>
         <div class="setup-head">
-          <h2 class="modal-title" id="setupTitle">Choose your partner</h2>
+          <h2 class="modal-title">${esc(preset.name)}, choose your partner</h2>
           <p class="modal-lead">Pick your first Pokémon. <strong>The lowest Power Points moves first</strong>, and every partner has its own Attack Strength for battles.</p>
         </div>
-        <div class="starter-grid" role="group" aria-label="Starter Pokémon">${cards}</div>
-        <div class="setup-controls">
-          <span class="setup-rivals-label" id="rivalsLabel">Rivals at the table</span>
-          <div class="segmented" role="group" aria-labelledby="rivalsLabel">
-            ${[1, 2, 3].map(n => `<button type="button" class="seg-btn" data-rivals="${n}" aria-pressed="${n === rivals}">${n} rival${n > 1 ? 's' : ''}</button>`).join('')}
-          </div>
-          <p class="setup-rivals-note" id="rivalsNote">${rivalNote(rivals)}</p>
-        </div>
-        <div class="setup-footer">
-          <p class="setup-hint">You play as <strong>Red</strong>. Catch Pokémon, collect items, reach <strong>20 Power Points</strong>, then beat the Indigo Plateau.</p>
-          <button type="button" class="btn btn-primary btn-lilita setup-start" id="setupStart">Start the journey <span aria-hidden="true">→</span></button>
-        </div>`;
+        <div class="starter-grid" role="group" aria-label="Starter Pokémon">${pool.map(id => starterCardHTML(id, id === starter)).join('')}</div>
+        <div class="modal-actions"><button type="button" class="btn btn-primary btn-lilita" id="starterPickBtn">Start with ${esc(getChip(starter).name)}</button></div>`;
       openModal(html, { cardClass: 'modal-setup', esc: null });
       $$('[data-starter]', els.modalLayer).forEach(btn => btn.addEventListener('click', () => {
         starter = btn.dataset.starter;
@@ -2556,17 +2877,98 @@
           b.classList.toggle('is-selected', on);
           b.setAttribute('aria-pressed', String(on));
         });
+        const pick = $('#starterPickBtn');
+        if (pick) pick.textContent = `Start with ${getChip(starter).name}`;
       }));
-      $$('[data-rivals]', els.modalLayer).forEach(btn => btn.addEventListener('click', () => {
-        rivals = Number(btn.dataset.rivals);
-        $$('[data-rivals]', els.modalLayer).forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.rivals) === rivals)));
-        const note = $('#rivalsNote');
-        if (note) note.textContent = rivalNote(rivals);
+      const pickBtn = $('#starterPickBtn');
+      if (pickBtn) pickBtn.addEventListener('click', () => { closeModal(); resolve(starter); });
+    });
+  }
+
+  function openSetup() {
+    return new Promise(resolve => {
+      let starter = '025';
+      let players = 1;
+      let rivals = 2;
+      const cards = STARTER_IDS.map(id => starterCardHTML(id, id === starter)).join('');
+      const rivalsHTML = () => {
+        const max = maxRivalsFor(players);
+        const min = minRivalsFor(players);
+        const nums = [];
+        for (let n = min; n <= max; n++) nums.push(n);
+        return nums.map(n => `<button type="button" class="seg-btn" data-rivals="${n}" aria-pressed="${n === rivals}" aria-label="${n === 0 ? 'No computer rivals' : `${n} computer rival${n === 1 ? '' : 's'}`}">${n}</button>`).join('');
+      };
+      const html = `<span class="modal-kicker">Pokémon Master Trainer · 1999 table</span>
+        <div class="setup-head">
+          <h2 class="modal-title" id="setupTitle">Choose your partner</h2>
+          <p class="modal-lead" id="setupLead">Pick your first Pokémon. <strong>The lowest Power Points moves first</strong>, and every partner has its own Attack Strength for battles.</p>
+        </div>
+        <div class="starter-grid" role="group" aria-label="Starter Pokémon">${cards}</div>
+        <div class="setup-controls">
+          <div class="setup-control">
+            <span class="setup-rivals-label" id="playersLabel">Players on this device</span>
+            <div class="segmented" role="group" aria-labelledby="playersLabel">
+              ${[1, 2, 3, 4].map(n => `<button type="button" class="seg-btn" data-players="${n}" aria-pressed="${n === players}" aria-label="${n === 1 ? '1 player' : `${n} players`}">${n}</button>`).join('')}
+            </div>
+          </div>
+          <div class="setup-control">
+            <span class="setup-rivals-label" id="rivalsLabel">Computer rivals</span>
+            <div class="segmented" role="group" aria-labelledby="rivalsLabel" id="rivalsSeg">${rivalsHTML()}</div>
+          </div>
+          <p class="setup-rivals-note" id="tableNote">${tableNote(players, rivals)}</p>
+        </div>
+        <div class="setup-footer">
+          <p class="setup-hint" id="setupHint">Pick a starter, catch Pokémon, collect items, reach <strong>20 Power Points</strong>, then beat the Indigo Plateau.</p>
+          <button type="button" class="btn btn-primary btn-lilita setup-start" id="setupStart">Start the journey <span aria-hidden="true">→</span></button>
+        </div>`;
+      openModal(html, { cardClass: 'modal-setup', esc: null });
+      function refresh() {
+        const max = maxRivalsFor(players);
+        const min = minRivalsFor(players);
+        if (rivals > max) rivals = max;
+        if (rivals < min) rivals = min;
+        $$('[data-players]', els.modalLayer).forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.players) === players)));
+        const seg = $('#rivalsSeg');
+        if (seg) {
+          seg.innerHTML = rivalsHTML();
+          $$('[data-rivals]', seg).forEach(btn => btn.addEventListener('click', () => {
+            rivals = Number(btn.dataset.rivals);
+            refresh();
+          }));
+        }
+        const note = $('#tableNote');
+        if (note) note.textContent = tableNote(players, rivals);
+        const title = $('#setupTitle');
+        if (title) title.textContent = players === 1 ? 'Choose your partner' : "Choose Red's partner";
+        const lead = $('#setupLead');
+        if (lead) lead.innerHTML = players === 1
+          ? 'Pick your first Pokémon. <strong>The lowest Power Points moves first</strong>, and every partner has its own Attack Strength for battles.'
+          : `Pick <strong>Red's</strong> first Pokémon. After you start, ${players === 2 ? 'the other player chooses their own partner' : 'the other players choose their own partners'} on this device.`;
+        const hint = $('#setupHint');
+        if (hint) hint.innerHTML = players === 1
+          ? 'Pick a starter, catch Pokémon, collect items, reach <strong>20 Power Points</strong>, then beat the Indigo Plateau.'
+          : `${players} players share one device. Pass it around at the start of each turn. Reach <strong>20 Power Points</strong> and beat the Indigo Plateau to win.`;
+      }
+      $$('[data-starter]', els.modalLayer).forEach(btn => btn.addEventListener('click', () => {
+        starter = btn.dataset.starter;
+        $$('[data-starter]', els.modalLayer).forEach(b => {
+          const on = b.dataset.starter === starter;
+          b.classList.toggle('is-selected', on);
+          b.setAttribute('aria-pressed', String(on));
+        });
       }));
+      $$('[data-players]', els.modalLayer).forEach(btn => btn.addEventListener('click', () => {
+        const next = Number(btn.dataset.players);
+        if (next === players) return;
+        players = next;
+        rivals = players === 1 ? 2 : 0;
+        refresh();
+      }));
+      refresh();
       const startBtn = $('#setupStart');
       if (startBtn) startBtn.addEventListener('click', () => {
         closeModal();
-        resolve({ starterId: starter, rivals });
+        resolve({ starterId: starter, players, rivals });
       });
     });
   }

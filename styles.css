@@ -614,6 +614,108 @@ button { -webkit-tap-highlight-color: transparent; }
 .legend-swatch--final { background: linear-gradient(#ffe36c, #ffc42f); color: #1b2a46; font-size: 10px; line-height: 1; font-weight: 800; }
 .swipe-hint { display: none; width: 100%; color: #ffd764; font-weight: 700; }
 
+/* phone map guide: mini copies of the map symbols */
+.board-help {
+  display: none;
+  margin-top: 9px;
+  padding: 7px;
+  border-radius: 15px;
+  background: rgba(8, 24, 44, 0.42);
+  border: 1px solid rgba(255, 231, 176, 0.2);
+}
+.board-help-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.board-help-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 4px 6px;
+  border-radius: 11px;
+  background: rgba(255, 248, 232, 0.07);
+  text-align: center;
+  color: #dbe6f3;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.board-help-symbol {
+  height: 30px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+}
+.board-help-copy { display: block; }
+.board-help-name { display: block; color: #fff3d6; font-size: 11.5px; font-weight: 800; }
+.board-help-desc { display: block; margin-top: 1px; color: #b9cbe0; }
+.board-help-tip {
+  margin: 7px 2px 1px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: #c4d3e4;
+  text-align: center;
+}
+.board-help-tip strong { color: #ffd764; }
+.help-catch {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 34% 28%, #ff9cc9, #e24f96 56%, #b52f6f);
+  border: 2px solid #fff8e8;
+  box-shadow: 0 0 0 1.5px #18304c;
+}
+.help-catch .chip-ball { width: 46%; border-width: 1px; }
+.help-catch .chip-ball::after { border-width: 1px; }
+.help-event {
+  width: 26px;
+  height: 26px;
+  border-radius: 30%;
+  background: linear-gradient(155deg, #b3d0ff, #3577d6 58%, #2253a4);
+  border: 2px solid #fff8e8;
+  box-shadow: 0 0 0 1.5px #18304c;
+  font-family: 'Lilita One', 'Manrope', sans-serif;
+  font-weight: 400;
+  font-size: 16px;
+  line-height: 1;
+  color: #fffaf0;
+}
+.help-city {
+  width: 46px;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1.5px solid #1a324f;
+  background: #fff6df;
+  box-shadow: 0 2px 4px rgba(10, 28, 46, 0.38);
+  text-align: center;
+}
+.help-city-head {
+  display: block;
+  padding: 2px 2px 1px;
+  background: linear-gradient(#e1609d, #cc4387);
+  color: #fff8e8;
+  font-family: 'Lilita One', 'Manrope', sans-serif;
+  font-weight: 400;
+  font-size: 9px;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+.help-city-sub {
+  display: block;
+  padding: 1px 2px 2px;
+  color: #243651;
+  font-size: 7px;
+  font-weight: 800;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
 /* ---------------------------------------------------------------- rail */
 
 .rail {
@@ -2039,8 +2141,8 @@ body.modal-open { overflow: hidden; }
     scrollbar-width: thin;
   }
   .board-map { min-width: 720px; width: 100%; border-radius: 15px; }
-  .board-notes { margin-top: 8px; gap: 5px 12px; font-size: 11px; }
-  .swipe-hint { display: inline-flex; }
+  .board-notes { display: none; }
+  .board-help { display: block; }
   .turn-title { font-size: 30px; }
   .team-grid { max-height: 140px; }
 
@@ -2099,6 +2201,9 @@ body.modal-open { overflow: hidden; }
 }
 
 @media (max-width: 360px) {
+  .board-help-item { padding: 6px 2px 5px; font-size: 10px; }
+  .board-help-name { font-size: 11px; }
+  .board-help-tip { font-size: 10px; }
   .brand-pokemon { font-size: 32px; }
   .brand-sub { font-size: 19px; }
   .starter-grid { grid-template-columns: 1fr; }

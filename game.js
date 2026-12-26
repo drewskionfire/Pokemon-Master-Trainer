@@ -59,7 +59,7 @@
     r1: { type: 'catch', color: 'red', x: 588, y: 626, place: 'Cinnabar Road' },
     r2: { type: 'event', color: 'red', x: 508, y: 646, place: 'Cinnabar Road' },
     r3: { type: 'catch', color: 'red', x: 430, y: 618, place: 'Cinnabar Road' },
-    cinnabar: { type: 'city', name: 'Cinnabar Island', sub: '2 items · 20 PP gate', x: 334, y: 560, w: 112, tone: 'red', items: 2, gate: true, place: 'Cinnabar Island' },
+    cinnabar: { type: 'city', name: 'Cinnabar Island', sub: '2 items', x: 334, y: 560, w: 112, tone: 'red', items: 2, gate: true, place: 'Cinnabar Island' },
   };
 
   const NEXT = {
@@ -105,6 +105,28 @@
     gary: { id: 'gary', name: 'Gary', mon: 'Arcanine', attackStrength: 15, bonus: [6, 7, 8, 7, 8, 6] },
   };
   const RIVAL_IDS = ['lorelei', 'bruno', 'agatha', 'lance', 'gary'];
+
+  // Game length presets. A lower Power Point goal and fewer Rival Masters make a shorter game.
+  const GAME_LENGTHS = {
+    short: { key: 'short', label: 'Short', ppGoal: 10, rivalIds: RIVAL_IDS.slice(0, 3) },
+    medium: { key: 'medium', label: 'Medium', ppGoal: 15, rivalIds: RIVAL_IDS.slice(0, 4) },
+    classic: { key: 'classic', label: 'Classic', ppGoal: 20, rivalIds: RIVAL_IDS },
+  };
+  const LENGTH_KEYS = ['short', 'medium', 'classic'];
+  const DEFAULT_GAME_LENGTH = 'classic';
+  function lengthDef(key) { return GAME_LENGTHS[key] || GAME_LENGTHS[DEFAULT_GAME_LENGTH]; }
+  function currentLength() { return lengthDef(state && state.gameLength); }
+  function ppGoal() { return currentLength().ppGoal; }
+  function joinList(items, conj = 'and') {
+    if (!items.length) return '';
+    if (items.length === 1) return items[0];
+    return `${items.slice(0, -1).join(', ')} ${conj} ${items[items.length - 1]}`;
+  }
+  function lengthDetails(key) {
+    const d = lengthDef(key);
+    const names = d.rivalIds.map(id => RIVALS[id].name);
+    return `${d.ppGoal} Power Points to open the Indigo Plateau · Rival Masters: ${joinList(names, 'and')}.`;
+  }
 
   const ITEM_DEFS = {
     atk1: { name: 'Attack Bonus +1', short: 'ATK +1', value: 1, dot: '#f5b726', desc: 'Adds 1 to your battle total. Use up to two Attack Bonus cards in a battle.' },
@@ -360,7 +382,9 @@
     if (!Array.isArray(st.dungeon) || !st.dungeon.every(validChip)) return false;
     if (!Array.isArray(st.itemDeck) || !st.itemDeck.every(k => ITEM_KEYS.includes(k))) return false;
     if (!Array.isArray(st.eventDeck) || !st.eventDeck.every(k => EVENT_KEYS.includes(k))) return false;
-    if (!Array.isArray(st.rivalDeck) || !st.rivalDeck.every(id => RIVAL_IDS.includes(id))) return false;
+    if (st.gameLength !== undefined && !GAME_LENGTHS[st.gameLength]) return false;
+    const savedPool = lengthDef(st.gameLength).rivalIds;
+    if (!Array.isArray(st.rivalDeck) || !st.rivalDeck.every(id => savedPool.includes(id))) return false;
     if (!Array.isArray(st.log)) return false;
     return true;
   }
@@ -384,7 +408,7 @@
       const h = humans[0];
       const starter = getChip(h.starterId);
       const rivals = st.players.filter(p => !p.isHuman).map(p => `${p.name} (${getChip(p.starterId).name})`).join(', ');
-      return `<strong>Turn ${st.turnNumber}</strong> · ${esc(starter.name)} · ${healthyPP(h)} / 20 PP at ${esc(locationName(h))}. Rivals: ${esc(rivals)}.`;
+      return `<strong>Turn ${st.turnNumber}</strong> · ${esc(starter.name)} · ${healthyPP(h)} / ${lengthDef(st.gameLength).ppGoal} PP at ${esc(locationName(h))}. Rivals: ${esc(rivals)}.`;
     }
     const c = st.players.find(p => p.id === st.current) || humans[0];
     const list = st.players.map(p => `${p.name} (${getChip(p.starterId).name}, ${healthyPP(p)} PP)`).join(', ');
@@ -403,7 +427,8 @@
     st.notice = null;
     st.over = false;
     st.winnerInfo = null;
-    if (!st.rivalDeck.length) st.rivalDeck = shuffle([...RIVAL_IDS]);
+    st.gameLength = lengthDef(st.gameLength).key;
+    if (!st.rivalDeck.length) st.rivalDeck = shuffle([...lengthDef(st.gameLength).rivalIds]);
     state = st;
     buildBoard();
     renderAll();
@@ -482,7 +507,7 @@
     return state.eventDeck.pop();
   }
   function drawRivalId() {
-    if (!state.rivalDeck.length) state.rivalDeck = shuffle([...RIVAL_IDS]);
+    if (!state.rivalDeck.length) state.rivalDeck = shuffle([...currentLength().rivalIds]);
     return state.rivalDeck.pop();
   }
   function addItemSilent(p, key) { if (itemTotal(p) >= 7) return false; p.items[key]++; return true; }
@@ -591,7 +616,7 @@
     if (n.type === 'city') {
       let t = `${n.name} — draw ${n.items || 2} Item Card${(n.items || 2) > 1 ? 's' : ''}.`;
       if (n.center) t += ' Pokémon Center: revive one Pokémon, or roll a 1 or 6 to revive every knocked-out Pokémon.';
-      if (n.gate) t += ' With 20 Power Points you are brought here at the end of a turn; on your next turn you may enter the Indigo Plateau.';
+      if (n.gate) t += ` With ${ppGoal()} Power Points you are brought here at the end of a turn; on your next turn you may enter the Indigo Plateau.`;
       return t;
     }
     if (n.type === 'catch') return `${COLOR_LABEL[n.color]} Catch ’em space — flip a chip and roll ${CATCH_TEXT[n.color]} to catch it. ${n.place}.`;
@@ -638,7 +663,8 @@
       const title = esc(nodeTitle(id));
       if (n.type === 'city' || n.type === 'start') {
         const cls = `node city-node tone-${n.tone || 'pink'}${n.gate ? ' is-gate' : ''}${n.type === 'start' ? ' is-start' : ''}${n.center ? ' is-center' : ''}`;
-        nodeHtml.push(`<div class="${cls}" data-node="${id}" style="${pos}--w:${n.w};" role="img" aria-label="${title}" title="${title}"><div class="city-head">${esc(n.name)}</div><span class="city-sub">${esc(n.sub)}</span></div>`);
+        const sub = n.gate ? `${n.sub} · ${ppGoal()} PP gate` : n.sub;
+        nodeHtml.push(`<div class="${cls}" data-node="${id}" style="${pos}--w:${n.w};" role="img" aria-label="${title}" title="${title}"><div class="city-head">${esc(n.name)}</div><span class="city-sub">${esc(sub)}</span></div>`);
       } else if (n.type === 'catch') {
         nodeHtml.push(`<div class="node catch-node t-${n.color}" data-node="${id}" style="${pos}" role="img" aria-label="${title}" title="${title}"><span class="chip-ball" aria-hidden="true"></span></div>`);
       } else {
@@ -742,11 +768,12 @@
     return n.place || n.name;
   }
   function humanInstruction(p) {
+    const goal = ppGoal();
     if (p.pos.type === 'hex') return 'Roll and move clockwise. Land on Final Battle by exact count to face a Master.';
-    if (p.pos.node === 'cinnabar' && healthyPP(p) >= 20) return 'The Indigo Plateau is open this turn. Roll to travel the road; the team returns to Cinnabar at the end of the turn.';
-    if (healthyPP(p) >= 20) return 'The team has 20 or more PP! At the end of this turn it will be taken to Cinnabar Island.';
+    if (p.pos.node === 'cinnabar' && healthyPP(p) >= goal) return 'The Indigo Plateau is open this turn. Roll to travel the road; the team returns to Cinnabar at the end of the turn.';
+    if (healthyPP(p) >= goal) return `The team has ${goal} or more PP! At the end of this turn it will be taken to Cinnabar Island.`;
     if (p.pos.node === 'cerulean') return 'Roll to leave Cerulean City. At the fork, choose the Mountain Road or the City Road.';
-    if (p.pos.node === 'cinnabar') return 'Roll to leave Cinnabar. The team needs 20 Power Points to enter the Indigo Plateau.';
+    if (p.pos.node === 'cinnabar') return `Roll to leave Cinnabar. The team needs ${goal} Power Points to enter the Indigo Plateau.`;
     if (p.pos.node === 'pallet') return 'Roll the die and head up Route 1.';
     return 'Roll the die and follow the road.';
   }
@@ -812,16 +839,17 @@
     const heading = $('#teamTitle');
     if (heading) heading.textContent = !h ? 'Your team' : (isSolo() ? 'Your team' : `${h.name}'s team`);
     if (!h) {
-      els.ppLabel.textContent = '0 / 20 PP';
+      els.ppLabel.textContent = `0 / ${ppGoal()} PP`;
       els.ppLabel.classList.remove('is-ready');
       els.ppMeterFill.style.width = '0%';
       els.teamList.innerHTML = '<li class="team-empty">Choose a starter to begin your team.</li>';
       return;
     }
     const pp = healthyPP(h);
-    els.ppLabel.textContent = `${pp} / 20 PP`;
-    els.ppLabel.classList.toggle('is-ready', pp >= 20);
-    els.ppMeterFill.style.width = `${Math.min(100, (pp / 20) * 100)}%`;
+    const goal = ppGoal();
+    els.ppLabel.textContent = `${pp} / ${goal} PP`;
+    els.ppLabel.classList.toggle('is-ready', pp >= goal);
+    els.ppMeterFill.style.width = `${Math.min(100, (pp / goal) * 100)}%`;
     els.teamList.innerHTML = h.team.map(e => {
       const chip = getChip(e.chipId);
       const evo = evoBonus(h, e.chipId);
@@ -899,6 +927,7 @@
     uidSeq = 0;
     const humanTotal = setup.players;
     const rivalTotal = setup.rivals;
+    const gameLength = lengthDef(setup.length);
     const localPresets = PLAYER_PRESETS.slice(0, humanTotal);
     const rivalPresets = humanTotal > 1 ? MULTI_RIVAL_PRESETS : PLAYER_PRESETS.slice(1);
     const starterByHuman = [setup.starterId];
@@ -955,7 +984,8 @@
       players: sorted, boardChips, storage, dungeon,
       itemDeck: shuffle(expandCounts(ITEM_DECK_COUNTS)),
       eventDeck: shuffle(expandEvents()),
-      rivalDeck: shuffle([...RIVAL_IDS]),
+      gameLength: gameLength.key,
+      rivalDeck: shuffle([...gameLength.rivalIds]),
       log: [],
     };
     setDieEl(els.die, 1);
@@ -970,6 +1000,7 @@
       addLog(`Players at the table: ${sorted.map(p => `${p.name} (${getChip(p.starterId).name})`).join(', ')}.`, 'info');
     }
     addLog(`Turn order: ${sorted.map(p => `${p.name} · ${getChip(p.starterId).name} (${getChip(p.starterId).pp} PP)`).join(' → ')}. Lowest Power Points moves first.`, 'muted');
+    addLog(`Game length: ${gameLength.label} · ${lengthDetails(gameLength.key)}`, 'muted');
     addLog('The journey begins at Pallet Town.', 'gold');
     renderAll();
     beginTurn();
@@ -1022,8 +1053,8 @@
   }
 
   function cinnabarGateIfReady(p, run) {
-    // Cinnabar gate: with 20+ PP, ask whether to enter the Indigo Plateau.
-    if (!(p.pos.type === 'main' && p.pos.node === 'cinnabar' && healthyPP(p) >= 20)) return;
+    // Cinnabar gate: with enough PP, ask whether to enter the Indigo Plateau.
+    if (!(p.pos.type === 'main' && p.pos.node === 'cinnabar' && healthyPP(p) >= ppGoal())) return;
     state.phase = 'busy';
     renderTurnCard();
     (async () => {
@@ -1046,7 +1077,7 @@
 
   function cinnabarGatePrompt(p, run) {
     return promptChoice({
-      kicker: 'Cinnabar Island · 20+ Power Points',
+      kicker: `Cinnabar Island · ${ppGoal()}+ Power Points`,
       title: 'The Indigo Plateau awaits',
       lead: `Your healthy team has <strong>${healthyPP(p)} Power Points</strong>. Enter the plateau, roll from Arrive from Island and work toward <strong>Final Battle</strong> — or stay on the road for now.`,
       options: [
@@ -1078,7 +1109,7 @@
     if (!alive(run)) return;
     const p = cur();
     aiUsePotionIfNeeded(p);
-    if (p.pos.type === 'main' && p.pos.node === 'cinnabar' && healthyPP(p) >= 20) {
+    if (p.pos.type === 'main' && p.pos.node === 'cinnabar' && healthyPP(p) >= ppGoal()) {
       addLog(`${p.name} enters the Indigo Plateau.`, 'gold');
       p.pos = { type: 'hex', index: 11 };
       updateTokens(p.id); updateActiveNode(); renderAll();
@@ -1313,8 +1344,9 @@
   async function finishTurn(run) {
     if (!alive(run)) return;
     const p = cur();
-    // End-of-turn 20 PP check: go straight to Cinnabar (+2 Item Cards).
-    if (p.pos.type === 'main' && p.pos.node !== 'cinnabar' && healthyPP(p) >= 20) {
+    const goal = ppGoal();
+    // End-of-turn PP check: go straight to Cinnabar (+2 Item Cards).
+    if (p.pos.type === 'main' && p.pos.node !== 'cinnabar' && healthyPP(p) >= goal) {
       const pp = healthyPP(p);
       addLog(`${actor(p)} reached ${pp} Power Points! ${isSolo() && p.isHuman ? 'You head' : `${p.name} heads`} straight to Cinnabar Island.`, 'gold');
       p.pos = { type: 'main', node: 'cinnabar' };
@@ -1354,8 +1386,9 @@
     if (node.gate) {
       addLog(`${actor(p)} ${agree(p, 'land', 'lands')} on Cinnabar Island.`, p.isHuman ? 'info' : 'muted');
       drawItems(p, node.items || 2, 'Cinnabar Island');
-      if (healthyPP(p) >= 20) addLog(`${actorPoss(p)} team has ${healthyPP(p)} PP. The Indigo Plateau opens on the next turn.`, 'gold');
-      else addLog(`${actor(p)} ${agree(p, 'need', 'needs')} ${20 - healthyPP(p)} more Power Points to enter the Indigo Plateau.`, 'muted');
+      const goal = ppGoal();
+      if (healthyPP(p) >= goal) addLog(`${actorPoss(p)} team has ${healthyPP(p)} PP. The Indigo Plateau opens on the next turn.`, 'gold');
+      else addLog(`${actor(p)} ${agree(p, 'need', 'needs')} ${goal - healthyPP(p)} more Power Points to enter the Indigo Plateau.`, 'muted');
       renderAll();
       return;
     }
@@ -2705,10 +2738,15 @@
   // ------------------------------------------------------------------ rules
 
   function openRules() {
+    const len = currentLength();
+    const goal = len.ppGoal;
+    const finalistText = joinList(len.rivalIds.map(id => `${RIVALS[id].name} (${RIVALS[id].mon} ${RIVALS[id].attackStrength})`), 'or');
+    const lengthText = joinList(LENGTH_KEYS.map(k => `${GAME_LENGTHS[k].label} (${GAME_LENGTHS[k].ppGoal} PP, ${GAME_LENGTHS[k].rivalIds.length} Rival Masters)`), 'and');
     const tabs = [
       {
         id: 'journey', label: 'Journey', html: `
-          <p><strong>Goal.</strong> Be the first trainer to defeat a Pokémon Master at the Indigo Plateau. To enter the League you need <strong>20 Power Points</strong> of healthy Pokémon.</p>
+          <p><strong>Goal.</strong> Be the first trainer to defeat a Pokémon Master at the Indigo Plateau. To enter the League you need <strong>${goal} Power Points</strong> of healthy Pokémon.</p>
+          <p><strong>Game length.</strong> Pick a length on the start screen: ${lengthText}. A shorter game needs fewer Power Points and has fewer Rival Masters at the Indigo Plateau.</p>
           <h4>On your turn</h4>
           <ul>
             <li>Roll one die and move forward along the road. The lowest starter Power Points moves first.</li>
@@ -2723,7 +2761,7 @@
             <li><strong>Catch ’em.</strong> Flip the chip for that color and try to catch it.</li>
             <li><strong>Draw Event Card.</strong> Follow the card’s instructions.</li>
             <li><strong>Cities and towns.</strong> Draw 2 Item Cards. Cerulean and Vermilion have a Pokémon Center: revive one Pokémon, or take the dice challenge and roll a 1 or 6 to revive all of them.</li>
-            <li><strong>Cinnabar Island.</strong> Draw 2 Item Cards. With 20 PP at the end of a turn you are brought here; on your next turn you may enter the Indigo Plateau.</li>
+            <li><strong>Cinnabar Island.</strong> Draw 2 Item Cards. With ${goal} PP at the end of a turn you are brought here; on your next turn you may enter the Indigo Plateau.</li>
           </ul>
           <div class="rules-callout"><strong>Table notes.</strong> Trainer trades are left out of this digital table, and the Event deck uses the 44 cards active here. If a draw would take you past 7 items, the extras are discarded automatically. Computer rivals use Potions when needed but never use Fly cards. Time Machine only rerolls a failed catch attempt. The game is saved in this browser at the start of each human turn. Use Continue journey when you return. Turn speed (Normal, Fast or Instant) can be changed at any time in the turn panel; it does not change the rules.</div>`,
       },
@@ -2743,7 +2781,7 @@
           <h4>Missed catches</h4>
           <p>The chip stays face-up on the board, so everyone can see what is waiting there. When a chip is caught it is replaced by a fresh face-down chip from the matching storage pile. If no chips of a color remain, the space is empty.</p>
           <h4>Power Points</h4>
-          <p>Only <strong>healthy</strong> Pokémon add Power Points (PP). A knocked-out Pokémon adds nothing until it is revived. When you finish a turn with 20 PP or more, move straight to Cinnabar Island and draw 2 Item Cards.</p>
+          <p>Only <strong>healthy</strong> Pokémon add Power Points (PP). A knocked-out Pokémon adds nothing until it is revived. When you finish a turn with ${goal} PP or more, move straight to Cinnabar Island and draw 2 Item Cards.</p>
           <p><strong>Time Machine.</strong> After a failed catch attempt, discard a Time Machine to reroll the die once. The reroll must be a raw catch number; any Ball card used on the first throw is already spent.</p>
           <div class="rules-callout"><strong>Yellow Legendaries.</strong> The Unknown Dungeon hides Articuno, Zapdos, Moltres and Mewtwo. All four need a 6 to catch and add 8–9 PP. Each can be caught only once.</div>`,
       },
@@ -2767,7 +2805,7 @@
       },
       {
         id: 'indigo', label: 'Indigo', html: `
-          <p>To enter the Indigo Plateau you need <strong>20 Power Points</strong> and a turn that starts at Cinnabar Island. If you ended a turn with 20 PP anywhere else, you were moved to Cinnabar and drew 2 Item Cards.</p>
+          <p>To enter the Indigo Plateau you need <strong>${goal} Power Points</strong> and a turn that starts at Cinnabar Island. If you ended a turn with ${goal} PP anywhere else, you were moved to Cinnabar and drew 2 Item Cards.</p>
           <h4>The plateau track</h4>
           <ul>
             <li>Enter at <strong>Arrive from Island</strong>, roll, and move clockwise around the 14 spaces.</li>
@@ -2776,10 +2814,10 @@
           </ul>
           <h4>The Final Battle</h4>
           <ul>
-            <li>The top Rival Card is revealed: Lorelei (Lapras 10), Bruno (Machamp 11), Agatha (Gengar 12), Lance (Dragonite 14) or Gary (Arcanine 15).</li>
+            <li>The top Rival Card is revealed: ${finalistText}.</li>
             <li>Choose one healthy Pokémon and up to two Attack Bonus cards. The Master adds the bonus that matches their own die roll: <strong>1→+6, 2→+7, 3→+8, 4→+7, 5→+8, 6→+6</strong>. Masters cannot use items.</li>
             <li>Ties are rerolled. Win and the game is yours.</li>
-            <li>Lose: your fighting Pokémon is knocked out and you return to Cinnabar Island. If your healthy team still has 20 PP, you can try again next turn; otherwise keep travelling, catching and reviving.</li>
+            <li>Lose: your fighting Pokémon is knocked out and you return to Cinnabar Island. If your healthy team still has ${goal} PP, you can try again next turn; otherwise keep travelling, catching and reviving.</li>
           </ul>
           <p>Computer rivals are handled automatically: when one reaches the Final Battle, the dice roll themselves. If any other trainer wins the Final Battle, the game ends.</p>`,
       },
@@ -2890,6 +2928,7 @@
       let starter = '025';
       let players = 1;
       let rivals = 2;
+      let length = DEFAULT_GAME_LENGTH;
       const cards = STARTER_IDS.map(id => starterCardHTML(id, id === starter)).join('');
       const rivalsHTML = () => {
         const max = maxRivalsFor(players);
@@ -2915,10 +2954,17 @@
             <span class="setup-rivals-label" id="rivalsLabel">Computer rivals</span>
             <div class="segmented" role="group" aria-labelledby="rivalsLabel" id="rivalsSeg">${rivalsHTML()}</div>
           </div>
+          <div class="setup-control">
+            <span class="setup-rivals-label" id="lengthLabel">Game length</span>
+            <div class="segmented" role="group" aria-labelledby="lengthLabel" id="lengthSeg">
+              ${LENGTH_KEYS.map(k => `<button type="button" class="seg-btn" data-length="${k}" aria-pressed="${k === length}" aria-label="${esc(`${GAME_LENGTHS[k].label} game: ${lengthDetails(k)}`)}">${GAME_LENGTHS[k].label}</button>`).join('')}
+            </div>
+          </div>
           <p class="setup-rivals-note" id="tableNote">${tableNote(players, rivals)}</p>
+          <p class="setup-rivals-note setup-length-note" id="lengthNote">${esc(lengthDetails(length))}</p>
         </div>
         <div class="setup-footer">
-          <p class="setup-hint" id="setupHint">Pick a starter, catch Pokémon, collect items, reach <strong>20 Power Points</strong>, then beat the Indigo Plateau.</p>
+          <p class="setup-hint" id="setupHint">Pick a starter, catch Pokémon, collect items, reach <strong>${lengthDef(length).ppGoal} Power Points</strong>, then beat the Indigo Plateau.</p>
           <button type="button" class="btn btn-primary btn-lilita setup-start" id="setupStart">Start the journey <span aria-hidden="true">→</span></button>
         </div>`;
       openModal(html, { cardClass: 'modal-setup', esc: null });
@@ -2936,8 +2982,12 @@
             refresh();
           }));
         }
+        $$('[data-length]', els.modalLayer).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.length === length)));
         const note = $('#tableNote');
         if (note) note.textContent = tableNote(players, rivals);
+        const lengthNoteEl = $('#lengthNote');
+        if (lengthNoteEl) lengthNoteEl.textContent = lengthDetails(length);
+        const goal = lengthDef(length).ppGoal;
         const title = $('#setupTitle');
         if (title) title.textContent = players === 1 ? 'Choose your partner' : "Choose Red's partner";
         const lead = $('#setupLead');
@@ -2946,8 +2996,8 @@
           : `Pick <strong>Red's</strong> first Pokémon. After you start, ${players === 2 ? 'the other player chooses their own partner' : 'the other players choose their own partners'} on this device.`;
         const hint = $('#setupHint');
         if (hint) hint.innerHTML = players === 1
-          ? 'Pick a starter, catch Pokémon, collect items, reach <strong>20 Power Points</strong>, then beat the Indigo Plateau.'
-          : `${players} players share one device. Pass it around at the start of each turn. Reach <strong>20 Power Points</strong> and beat the Indigo Plateau to win.`;
+          ? `Pick a starter, catch Pokémon, collect items, reach <strong>${goal} Power Points</strong>, then beat the Indigo Plateau.`
+          : `${players} players share one device. Pass it around at the start of each turn. Reach <strong>${goal} Power Points</strong> and beat the Indigo Plateau to win.`;
       }
       $$('[data-starter]', els.modalLayer).forEach(btn => btn.addEventListener('click', () => {
         starter = btn.dataset.starter;
@@ -2964,11 +3014,15 @@
         rivals = players === 1 ? 2 : 0;
         refresh();
       }));
+      $$('[data-length]', els.modalLayer).forEach(btn => btn.addEventListener('click', () => {
+        length = btn.dataset.length;
+        refresh();
+      }));
       refresh();
       const startBtn = $('#setupStart');
       if (startBtn) startBtn.addEventListener('click', () => {
         closeModal();
-        resolve({ starterId: starter, players, rivals });
+        resolve({ starterId: starter, players, rivals, length });
       });
     });
   }

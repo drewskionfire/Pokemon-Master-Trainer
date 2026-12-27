@@ -128,6 +128,23 @@
     return `${d.ppGoal} Power Points to open the Indigo Plateau · Rival Masters: ${joinList(names, 'and')}.`;
   }
 
+  // Rival difficulty presets. These change how computer rivals play, not the rules or dice.
+  const AI_DIFFICULTIES = {
+    easy: { key: 'easy', label: 'Easy', dollChance: 0.4, passScale: 0.6, potionChance: 0.5, bonusUse: 'few', finalBonus: 1, catchMode: 'simple' },
+    normal: { key: 'normal', label: 'Normal', dollChance: 0.85, passScale: 1, potionChance: 1, bonusUse: 'normal', finalBonus: 2, catchMode: 'normal' },
+    hard: { key: 'hard', label: 'Hard', dollChance: 1, passScale: 1.4, potionChance: 1, bonusUse: 'many', finalBonus: 2, catchMode: 'best' },
+  };
+  const DIFFICULTY_KEYS = ['easy', 'normal', 'hard'];
+  const DEFAULT_DIFFICULTY = 'normal';
+  function difficultyDef(key) { return AI_DIFFICULTIES[key] || AI_DIFFICULTIES[DEFAULT_DIFFICULTY]; }
+  function aiTuning() { return difficultyDef(state && state.difficulty); }
+  function difficultyNote(key) {
+    const d = difficultyDef(key);
+    if (d.key === 'easy') return 'Easy rivals take it slow: one Attack Bonus card at most, fewer Poké Dolls, Potions and battles, and simple catches.';
+    if (d.key === 'hard') return 'Hard rivals play to win: more Attack Bonus cards, Poké Dolls and Time Machines, more battles, and the best Balls.';
+    return 'Normal rivals play as before: Attack Bonus cards when close, Poké Dolls when weaker, Potions, and good Balls for strong Pokémon.';
+  }
+
   const ITEM_DEFS = {
     atk1: { name: 'Attack Bonus +1', short: 'ATK +1', value: 1, dot: '#f5b726', desc: 'Adds 1 to your battle total. Use up to two Attack Bonus cards in a battle.' },
     atk2: { name: 'Attack Bonus +2', short: 'ATK +2', value: 2, dot: '#f5b726', desc: 'Adds 2 to your battle total. Use up to two Attack Bonus cards in a battle.' },
@@ -383,6 +400,7 @@
     if (!Array.isArray(st.itemDeck) || !st.itemDeck.every(k => ITEM_KEYS.includes(k))) return false;
     if (!Array.isArray(st.eventDeck) || !st.eventDeck.every(k => EVENT_KEYS.includes(k))) return false;
     if (st.gameLength !== undefined && !GAME_LENGTHS[st.gameLength]) return false;
+    if (st.difficulty !== undefined && !AI_DIFFICULTIES[st.difficulty]) return false;
     const savedPool = lengthDef(st.gameLength).rivalIds;
     if (!Array.isArray(st.rivalDeck) || !st.rivalDeck.every(id => savedPool.includes(id))) return false;
     if (!Array.isArray(st.log)) return false;
@@ -408,11 +426,12 @@
       const h = humans[0];
       const starter = getChip(h.starterId);
       const rivals = st.players.filter(p => !p.isHuman).map(p => `${p.name} (${getChip(p.starterId).name})`).join(', ');
-      return `<strong>Turn ${st.turnNumber}</strong> · ${esc(starter.name)} · ${healthyPP(h)} / ${lengthDef(st.gameLength).ppGoal} PP at ${esc(locationName(h))}. Rivals: ${esc(rivals)}.`;
+      return `<strong>Turn ${st.turnNumber}</strong> · ${esc(starter.name)} · ${healthyPP(h)} / ${lengthDef(st.gameLength).ppGoal} PP at ${esc(locationName(h))}. Rivals: ${esc(rivals)} · Difficulty: ${esc(difficultyDef(st.difficulty).label)}.`;
     }
     const c = st.players.find(p => p.id === st.current) || humans[0];
     const list = st.players.map(p => `${p.name} (${getChip(p.starterId).name}, ${healthyPP(p)} PP)`).join(', ');
-    return `<strong>Turn ${st.turnNumber}</strong> · ${esc(c.name)}'s turn. At the table: ${esc(list)}.`;
+    const aiNote = st.players.some(p => !p.isHuman) ? ` Computer rivals: ${esc(difficultyDef(st.difficulty).label)}.` : '';
+    return `<strong>Turn ${st.turnNumber}</strong> · ${esc(c.name)}'s turn. At the table: ${esc(list)}.${aiNote}`;
   }
 
   function resumeSavedJourney(saved) {
@@ -428,6 +447,7 @@
     st.over = false;
     st.winnerInfo = null;
     st.gameLength = lengthDef(st.gameLength).key;
+    st.difficulty = difficultyDef(st.difficulty).key;
     if (!st.rivalDeck.length) st.rivalDeck = shuffle([...lengthDef(st.gameLength).rivalIds]);
     state = st;
     buildBoard();
@@ -479,8 +499,11 @@
     const entry = healthy.slice().sort((a, b) => battleBase(p, b) - battleBase(p, a) || getChip(b.chipId).pp - getChip(a.chipId).pp)[0];
     const myBase = battleBase(p, entry);
     const foeBase = maxBattleBase(foe);
+    const style = aiTuning().bonusUse;
     let count = 0;
-    if (myBase < foeBase) count = 2;
+    if (style === 'few') count = myBase < foeBase ? 1 : 0;
+    else if (style === 'many') count = myBase <= foeBase + 1 ? 2 : (myBase <= foeBase + 2 ? 1 : 0);
+    else if (myBase < foeBase) count = 2;
     else if (myBase <= foeBase + 1) count = 1;
     return { entry, bonuses: pickTopBonuses(p, count) };
   }
@@ -488,11 +511,11 @@
     const healthy = p.team.filter(e => !e.ko);
     if (!healthy.length) return null;
     const entry = healthy.slice().sort((a, b) => battleBase(p, b) - battleBase(p, a) || getChip(b.chipId).pp - getChip(a.chipId).pp)[0];
-    return { entry, bonuses: pickTopBonuses(p, 2) };
+    return { entry, bonuses: pickTopBonuses(p, aiTuning().finalBonus) };
   }
   function aiUsesDoll(defender, attacker) {
     if (defender.items.doll <= 0) return false;
-    return maxBattleBase(defender) < maxBattleBase(attacker) && Math.random() < 0.85;
+    return maxBattleBase(defender) < maxBattleBase(attacker) && Math.random() < aiTuning().dollChance;
   }
 
   // item / deck helpers
@@ -928,6 +951,7 @@
     const humanTotal = setup.players;
     const rivalTotal = setup.rivals;
     const gameLength = lengthDef(setup.length);
+    const difficulty = difficultyDef(setup.difficulty);
     const localPresets = PLAYER_PRESETS.slice(0, humanTotal);
     const rivalPresets = humanTotal > 1 ? MULTI_RIVAL_PRESETS : PLAYER_PRESETS.slice(1);
     const starterByHuman = [setup.starterId];
@@ -985,6 +1009,7 @@
       itemDeck: shuffle(expandCounts(ITEM_DECK_COUNTS)),
       eventDeck: shuffle(expandEvents()),
       gameLength: gameLength.key,
+      difficulty: difficulty.key,
       rivalDeck: shuffle([...gameLength.rivalIds]),
       log: [],
     };
@@ -1001,6 +1026,7 @@
     }
     addLog(`Turn order: ${sorted.map(p => `${p.name} · ${getChip(p.starterId).name} (${getChip(p.starterId).pp} PP)`).join(' → ')}. Lowest Power Points moves first.`, 'muted');
     addLog(`Game length: ${gameLength.label} · ${lengthDetails(gameLength.key)}`, 'muted');
+    if (rivalTotal > 0) addLog(`Rival difficulty: ${difficulty.label}.`, 'muted');
     addLog('The journey begins at Pallet Town.', 'gold');
     renderAll();
     beginTurn();
@@ -1027,7 +1053,6 @@
   function startHumanTurn(p) {
     if (!p || !p.isHuman) return;
     const run = state.runId;
-    const gate = () => cinnabarGateIfReady(p, run);
     if (humanCount() > 1) {
       state.phase = 'busy';
       state.notice = 'Pass the device to the next player.';
@@ -1044,17 +1069,25 @@
         state.notice = null;
         renderAll();
         saveJourney();
-        gate();
+        armHumanRoll(p, run);
       })();
       return;
     }
     saveJourney();
-    gate();
+    armHumanRoll(p, run);
+  }
+
+  // A human turn waits for a roll. Show the bubble dice popup when the turn opens.
+  function armHumanRoll(p, run) {
+    if (!alive(run) || !p || !p.isHuman) return;
+    if (state.phase !== 'awaitAction') return;
+    if (cinnabarGateIfReady(p, run)) return;
+    openRollModal(run);
   }
 
   function cinnabarGateIfReady(p, run) {
     // Cinnabar gate: with enough PP, ask whether to enter the Indigo Plateau.
-    if (!(p.pos.type === 'main' && p.pos.node === 'cinnabar' && healthyPP(p) >= ppGoal())) return;
+    if (!(p.pos.type === 'main' && p.pos.node === 'cinnabar' && healthyPP(p) >= ppGoal())) return false;
     state.phase = 'busy';
     renderTurnCard();
     (async () => {
@@ -1066,13 +1099,19 @@
         updateTokens(p.id); updateActiveNode(); renderAll();
         await sleep(320);
         if (!alive(run)) return;
-        await takeTurn(run);
+        state.phase = 'awaitAction';
+        renderTurnCard();
+        saveJourney();
+        openRollModal(run);
       } else {
         state.phase = 'awaitAction';
         renderTurnCard();
         updateActiveNode();
+        saveJourney();
+        openRollModal(run);
       }
     })();
+    return true;
   }
 
   function cinnabarGatePrompt(p, run) {
@@ -1088,15 +1127,80 @@
   }
 
   function onRollClick() {
-    if (!state || state.over || state.phase !== 'awaitAction') return;
+    if (!state || state.over || state.phase !== 'awaitAction' || modalIsOpen()) return;
     const p = cur();
     if (!p || !p.isHuman) return;
-    const run = state.runId;
-    takeTurn(run);
+    openRollModal(state.runId);
+  }
+
+  // Troubles-style pop bubble: push the dome, the die rolls, OK sends the result to the turn.
+  function openRollModal(run) {
+    if (!alive(run) || modalIsOpen() || state.phase !== 'awaitAction') return;
+    const p = cur();
+    if (!p || !p.isHuman) return;
+    const kicker = humanCount() > 1 ? `${esc(p.name)}'s turn` : 'Your turn';
+    const startValue = state.dieValue || 1;
+    const html = `<span class="modal-kicker">${kicker}</span>
+      <h2 class="modal-title">Roll the die</h2>
+      <p class="modal-lead">Push the bubble to roll. Then press <strong>OK</strong> to move.</p>
+      <div class="pop-box">
+        <button type="button" class="pop-bubble" id="popBubble" data-autofocus aria-label="Push the bubble to roll the die">
+          <span class="pop-die die" id="popDie" data-value="${startValue}" aria-hidden="true">${pipHTML(startValue)}</span>
+        </button>
+        <span class="pop-base" aria-hidden="true"></span>
+      </div>
+      <p class="pop-result" id="popResult" aria-live="polite">Push the bubble.</p>
+      <div class="modal-actions pop-actions">
+        <button type="button" class="btn btn-quiet" id="popLater">Close</button>
+        <button type="button" class="btn btn-primary btn-lilita" id="popOk" disabled>OK</button>
+      </div>
+      <p class="pop-hint">To use a Potion or Fly first, close this window and open the satchel.</p>`;
+    openModal(html, { cardClass: 'modal-dice', esc: null });
+    const bubble = $('#popBubble');
+    const popDie = $('#popDie');
+    const popResult = $('#popResult');
+    const popOk = $('#popOk');
+    const popLater = $('#popLater');
+    let rolled = null;
+    let rolling = false;
+
+    popLater.addEventListener('click', () => {
+      if (rolling || rolled !== null) return;
+      closeModal();
+    });
+
+    bubble.addEventListener('click', async () => {
+      if (rolling || rolled !== null || !alive(run)) return;
+      rolling = true;
+      bubble.disabled = true;
+      popLater.disabled = true;
+      popResult.textContent = 'Rolling…';
+      bubble.classList.add('is-pushed');
+      const v = d6();
+      await animateDieEl(popDie, v, 700);
+      rolling = false;
+      if (!alive(run) || !modalIsOpen() || $('#popBubble') !== bubble) return;
+      rolled = v;
+      bubble.classList.remove('is-pushed');
+      popResult.classList.add('is-done');
+      popResult.innerHTML = `You rolled a <strong>${v}</strong>.`;
+      popOk.disabled = false;
+      popOk.focus({ preventScroll: true });
+    });
+
+    popOk.addEventListener('click', () => {
+      if (rolling || rolled === null) return;
+      const v = rolled;
+      rolled = null;
+      closeModal();
+      if (!alive(run)) return;
+      takeTurn(run, v);
+    });
   }
 
   function aiUsePotionIfNeeded(p) {
     if (!hasKO(p) || p.items.potion <= 0) return;
+    if (Math.random() >= aiTuning().potionChance) return;
     const target = aiPickRevive(p);
     if (!target) return;
     target.ko = false;
@@ -1119,9 +1223,19 @@
     await takeTurn(run);
   }
 
-  async function movementRoll(p, run) {
-    const v = d6();
+  async function movementRoll(p, run, preset = null) {
+    const v = preset != null ? preset : d6();
     p.stats.rolls++;
+    if (preset != null) {
+      // The human already rolled in the bubble popup. Keep that result.
+      state.dieValue = v;
+      state.notice = null;
+      setDieEl(els.die, v);
+      addLog(`${actor(p)} rolled a ${v}.`, p.isHuman ? 'gold' : 'muted');
+      renderTurnCard();
+      await sleep(130);
+      return;
+    }
     state.notice = p.isHuman ? 'Rolling the die…' : `${p.name} is rolling…`;
     renderTurnCard();
     await animateDieEl(els.die, v, 560);
@@ -1134,7 +1248,7 @@
     await sleep(130);
   }
 
-  async function takeTurn(run) {
+  async function takeTurn(run, rollValue = null) {
     if (!alive(run)) return;
     const p = cur();
     state.phase = 'busy';
@@ -1143,7 +1257,7 @@
     updateActiveNode();
 
     if (p.pos.type === 'hex') {
-      await movementRoll(p, run);
+      await movementRoll(p, run, rollValue);
       if (!alive(run)) return;
       const steps = state.dieValue;
       const startIdx = p.pos.index;
@@ -1160,7 +1274,7 @@
       return;
     }
 
-    await movementRoll(p, run);
+    await movementRoll(p, run, rollValue);
     if (!alive(run)) return;
     const steps = state.dieValue;
     const path = await walkMain(p, steps, run);
@@ -1325,7 +1439,7 @@
       if (myBase >= oppBase) desire += 0.22;
       if (itemTotal(opp) >= 2 && itemTotal(p) < 7) desire += 0.14;
       if (p.stats.battlesWon === 0 && p.team.length >= 2) desire += 0.08;
-      if (Math.random() < desire) return c;
+      if (Math.random() < Math.min(0.95, desire * aiTuning().passScale)) return c;
     }
     return null;
   }
@@ -1521,6 +1635,8 @@
   }
 
   function aiChooseBoardChip(candidates) {
+    if (!candidates.length) return null;
+    if (aiTuning().catchMode === 'simple') return rand(candidates);
     const revealed = candidates.filter(nid => state.boardChips[nid] && state.boardChips[nid].revealed);
     if (revealed.length) {
       return revealed.slice().sort((a, b) => {
@@ -1528,7 +1644,7 @@
         return (cb.pp * 3 + cb.strength) - (ca.pp * 3 + ca.strength);
       })[0];
     }
-    return candidates.length ? rand(candidates) : null;
+    return rand(candidates);
   }
 
   async function hexCatch(p, color, run) {
@@ -1574,9 +1690,17 @@
   }
 
   function simulateCatchAI(p, chip) {
+    const mode = aiTuning().catchMode;
     let ball = null;
     const has = k => p.items[k] > 0;
-    if (chip.color === 'yellow' || chip.pp >= 6) {
+    const topTier = chip.color === 'yellow' || chip.pp >= 6;
+    if (mode === 'simple') {
+      if (topTier && (has('great') || has('ultra')) && Math.random() < 0.6) ball = has('great') ? 'great' : 'ultra';
+    } else if (mode === 'best') {
+      if (topTier) ball = has('master') ? 'master' : has('ultra') ? 'ultra' : has('great') ? 'great' : null;
+      else if (chip.pp >= 5) ball = has('ultra') ? 'ultra' : has('great') ? 'great' : null;
+      else if (chip.pp >= 4) ball = has('great') ? 'great' : null;
+    } else if (topTier) {
       if (has('master')) ball = 'master';
       else if (has('ultra')) ball = 'ultra';
       else if (has('great')) ball = 'great';
@@ -1600,7 +1724,8 @@
     }
     let caught = chip.catch.includes(final);
     let usedTime = false;
-    if (!caught && p.items.time > 0 && chip.pp >= 4) {
+    const timeThreshold = mode === 'simple' ? Infinity : (mode === 'best' ? 3 : 4);
+    if (!caught && p.items.time > 0 && chip.pp >= timeThreshold) {
       p.items.time--;
       usedTime = true;
       roll = d6(); final = roll; adjust = 0;
@@ -2747,6 +2872,7 @@
         id: 'journey', label: 'Journey', html: `
           <p><strong>Goal.</strong> Be the first trainer to defeat a Pokémon Master at the Indigo Plateau. To enter the League you need <strong>${goal} Power Points</strong> of healthy Pokémon.</p>
           <p><strong>Game length.</strong> Pick a length on the start screen: ${lengthText}. A shorter game needs fewer Power Points and has fewer Rival Masters at the Indigo Plateau.</p>
+          <p><strong>Rival difficulty.</strong> Pick Easy, Normal or Hard on the start screen when computer rivals are in the game. Easy rivals use one Attack Bonus card at most, fewer Poké Dolls, Potions and battles, and simple catches. Normal rivals play as before. Hard rivals use more Attack Bonus cards, Poké Dolls and Time Machines, battle more often, and use the best Balls.</p>
           <h4>On your turn</h4>
           <ul>
             <li>Roll one die and move forward along the road. The lowest starter Power Points moves first.</li>
@@ -2929,6 +3055,7 @@
       let players = 1;
       let rivals = 2;
       let length = DEFAULT_GAME_LENGTH;
+      let difficulty = DEFAULT_DIFFICULTY;
       const cards = STARTER_IDS.map(id => starterCardHTML(id, id === starter)).join('');
       const rivalsHTML = () => {
         const max = maxRivalsFor(players);
@@ -2960,7 +3087,14 @@
               ${LENGTH_KEYS.map(k => `<button type="button" class="seg-btn" data-length="${k}" aria-pressed="${k === length}" aria-label="${esc(`${GAME_LENGTHS[k].label} game: ${lengthDetails(k)}`)}">${GAME_LENGTHS[k].label}</button>`).join('')}
             </div>
           </div>
+          <div class="setup-control">
+            <span class="setup-rivals-label" id="difficultyLabel">Rival difficulty</span>
+            <div class="segmented" role="group" aria-labelledby="difficultyLabel" id="difficultySeg">
+              ${DIFFICULTY_KEYS.map(k => `<button type="button" class="seg-btn" data-difficulty="${k}" aria-pressed="${k === difficulty}" aria-label="${esc(`${AI_DIFFICULTIES[k].label} computer rivals: ${difficultyNote(k)}`)}">${AI_DIFFICULTIES[k].label}</button>`).join('')}
+            </div>
+          </div>
           <p class="setup-rivals-note" id="tableNote">${tableNote(players, rivals)}</p>
+          <p class="setup-rivals-note setup-length-note" id="difficultyNote">${esc(difficultyNote(difficulty))}</p>
           <p class="setup-rivals-note setup-length-note" id="lengthNote">${esc(lengthDetails(length))}</p>
         </div>
         <div class="setup-footer">
@@ -2983,8 +3117,15 @@
           }));
         }
         $$('[data-length]', els.modalLayer).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.length === length)));
+        const hasRivals = rivals > 0;
+        $$('[data-difficulty]', els.modalLayer).forEach(b => {
+          b.setAttribute('aria-pressed', String(b.dataset.difficulty === difficulty));
+          b.disabled = !hasRivals;
+        });
         const note = $('#tableNote');
         if (note) note.textContent = tableNote(players, rivals);
+        const difficultyNoteEl = $('#difficultyNote');
+        if (difficultyNoteEl) difficultyNoteEl.textContent = hasRivals ? difficultyNote(difficulty) : 'No computer rivals, so rival difficulty does not apply.';
         const lengthNoteEl = $('#lengthNote');
         if (lengthNoteEl) lengthNoteEl.textContent = lengthDetails(length);
         const goal = lengthDef(length).ppGoal;
@@ -3018,11 +3159,15 @@
         length = btn.dataset.length;
         refresh();
       }));
+      $$('[data-difficulty]', els.modalLayer).forEach(btn => btn.addEventListener('click', () => {
+        difficulty = btn.dataset.difficulty;
+        refresh();
+      }));
       refresh();
       const startBtn = $('#setupStart');
       if (startBtn) startBtn.addEventListener('click', () => {
         closeModal();
-        resolve({ starterId: starter, players, rivals, length });
+        resolve({ starterId: starter, players, rivals, length, difficulty });
       });
     });
   }

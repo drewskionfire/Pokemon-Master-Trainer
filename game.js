@@ -272,6 +272,7 @@
     modalLayer: $('#modalLayer'),
     victoryLayer: $('#victoryLayer'),
     boardMap: $('#boardMap'),
+    boardScroll: $('#boardScroll'),
     die: $('#die'),
     turnChip: $('#turnChip'),
     turnDot: $('#turnDot'),
@@ -781,6 +782,24 @@
       ? els.hexLayer.querySelector(`.hex-cell[data-hex="${p.pos.index}"]`)
       : els.nodeLayer.querySelector(`.node[data-node="${p.pos.node}"]`);
     if (el) el.classList.add('is-current');
+    followActiveToken();
+  }
+
+  // On small screens the map is wider than its frame. Keep the active token in view.
+  function followActiveToken() {
+    const scroller = els.boardScroll;
+    if (!scroller || !state || state.over || state.phase === 'setup') return;
+    const max = scroller.scrollWidth - scroller.clientWidth;
+    if (max <= 2) return;
+    const p = cur();
+    const token = p && els.tokenLayer.querySelector(`.token[data-pid="${p.id}"]`);
+    if (!token) return;
+    const target = Math.max(0, Math.min(max, token.offsetLeft - scroller.clientWidth / 2));
+    if (Math.abs(target - scroller.scrollLeft) < 2) return;
+    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const smooth = !reduce && turnSpeed !== 'instant' && 'scrollBehavior' in document.documentElement.style;
+    if (smooth) scroller.scrollTo({ left: target, behavior: 'smooth' });
+    else scroller.scrollLeft = target;
   }
 
   // ------------------------------------------------------------------ rail rendering

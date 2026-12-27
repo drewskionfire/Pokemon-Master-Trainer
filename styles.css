@@ -1427,6 +1427,7 @@ body.modal-open { overflow: hidden; }
   white-space: nowrap;
 }
 .seg-btn:hover { background: rgba(27, 51, 88, 0.07); }
+.seg-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .seg-btn[aria-pressed="true"] { background: #1b3358; color: #fff4d8; box-shadow: 0 2px 5px rgba(0, 0, 0, 0.2); }
 .setup-rivals-note { font-size: 12.5px; color: #5d6880; flex: 1; min-width: 180px; line-height: 1.4; font-weight: 600; }
 .setup-control { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
@@ -2298,4 +2299,132 @@ body.modal-open { overflow: hidden; }
   margin: 14px -26px -22px;
   padding: 10px 26px 14px;
   background: linear-gradient(180deg, rgba(248, 240, 222, 0), #f8f0de 40%);
+}
+
+/* ---------------------------------------------------------------- dice popup */
+
+.modal-card.modal-dice {
+  width: min(100%, 440px);
+  text-align: center;
+  border-top-color: var(--blue);
+  padding-bottom: 20px;
+}
+.modal-dice .modal-title { margin-bottom: 5px; }
+.modal-dice .modal-lead { margin-bottom: 0; font-size: 13.5px; }
+.pop-box {
+  position: relative;
+  width: 206px;
+  height: 200px;
+  margin: 20px auto 4px;
+  display: grid;
+  place-items: center;
+}
+.pop-base {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 180px;
+  height: 180px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 32%, #21497b 0%, #16365f 52%, #0b203c 100%);
+  box-shadow: 0 9px 0 #08172d, 0 16px 22px rgba(8, 23, 45, 0.4), inset 0 3px 0 rgba(255, 255, 255, 0.16);
+  z-index: 0;
+}
+.pop-base::before {
+  content: "";
+  position: absolute;
+  inset: 14px;
+  border-radius: 50%;
+  border: 3px solid rgba(255, 203, 47, 0.7);
+  box-shadow: inset 0 0 0 2px rgba(8, 23, 45, 0.5);
+}
+.pop-bubble {
+  position: relative;
+  z-index: 1;
+  width: 142px;
+  height: 142px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.6);
+  padding: 0;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  background:
+    radial-gradient(circle at 34% 24%, rgba(255, 255, 255, 0.82) 0%, rgba(255, 255, 255, 0.26) 22%, rgba(176, 218, 255, 0.16) 48%, rgba(22, 54, 95, 0.45) 100%);
+  box-shadow:
+    inset 0 -16px 22px rgba(9, 30, 60, 0.45),
+    inset 0 8px 14px rgba(255, 255, 255, 0.6),
+    0 10px 18px rgba(8, 23, 45, 0.38);
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+.pop-bubble::after {
+  content: "";
+  position: absolute;
+  top: 12%;
+  left: 18%;
+  width: 34%;
+  height: 22%;
+  border-radius: 50%;
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.85), rgba(255, 255, 255, 0));
+  transform: rotate(-24deg);
+  pointer-events: none;
+}
+.pop-bubble:not(:disabled):hover { transform: translateY(-2px) scale(1.02); }
+.pop-bubble:not(:disabled):active,
+.pop-bubble.is-pushed {
+  transform: translateY(6px) scale(0.955);
+  box-shadow:
+    inset 0 -8px 14px rgba(9, 30, 60, 0.5),
+    inset 0 5px 10px rgba(255, 255, 255, 0.55),
+    0 3px 8px rgba(8, 23, 45, 0.34);
+}
+.pop-bubble:disabled { cursor: default; }
+.pop-bubble:focus-visible { outline: 3px solid var(--yellow); outline-offset: 5px; }
+.pop-die {
+  width: 58px;
+  height: 58px;
+  border-radius: 14px;
+  padding: 8px;
+}
+.pop-die .pip { width: 10px; height: 10px; }
+.pop-result {
+  margin: 10px 0 0;
+  min-height: 34px;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 700;
+  color: #5d687d;
+}
+.pop-result strong {
+  display: inline-block;
+  margin: 0 3px;
+  font-family: 'Lilita One', 'Manrope', sans-serif;
+  font-weight: 400;
+  font-size: 32px;
+  line-height: 1;
+  color: #1b3d68;
+  vertical-align: -4px;
+}
+.pop-result.is-done { color: #22375c; }
+.pop-actions { justify-content: center; margin-top: 10px; }
+.pop-actions #popOk { flex: 0 1 150px; }
+.pop-actions #popLater { flex: 0 1 110px; }
+.pop-hint {
+  margin: 10px 0 0;
+  text-align: center;
+  font-size: 11.5px;
+  line-height: 1.45;
+  font-weight: 600;
+  color: #7c869a;
+}
+@media (max-width: 420px) {
+  .pop-box { width: 180px; height: 178px; margin-top: 14px; }
+  .pop-base { width: 158px; height: 158px; }
+  .pop-base::before { inset: 12px; }
+  .pop-bubble { width: 124px; height: 124px; }
+  .pop-die { width: 52px; height: 52px; padding: 7px; border-radius: 12px; }
+  .pop-die .pip { width: 9px; height: 9px; }
 }

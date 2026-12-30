@@ -1,5 +1,6 @@
 // Headless smoke test: start a solo game, roll the die and resolve one turn.
 // It also checks that the map follows the active token on a small screen and stays still on a wide screen.
+// A saved journey is checked across a page refresh.
 // Needs Playwright and its Chromium browser. Example:
 //   npm install --prefix /tmp/pw --no-save --no-package-lock playwright@1.66.1
 //   /tmp/pw/node_modules/.bin/playwright install chromium
@@ -60,8 +61,12 @@ async function playSoloTurn(page, url, { scrollAway = false } = {}) {
   await page.addInitScript(() => {
     Math.random = () => 0.5; // Every die roll is a 4.
     try {
-      localStorage.clear();
-      localStorage.setItem('pmt.speed.v1', 'instant');
+      // Clear storage once per tab, so a reload keeps the saved journey.
+      if (!sessionStorage.getItem('pmt.smoke.booted')) {
+        sessionStorage.setItem('pmt.smoke.booted', '1');
+        localStorage.clear();
+        localStorage.setItem('pmt.speed.v1', 'instant');
+      }
     } catch (err) { /* Browser storage is optional. */ }
   });
   await page.goto(url, { waitUntil: 'load' });
@@ -108,6 +113,52 @@ async function playSoloTurn(page, url, { scrollAway = false } = {}) {
   return { before, away, landed, after: await readMapState(page) };
 }
 
+// Read the saved journey and the visible game state for the human player.
+function readJourneyState(page) {
+  return page.evaluate(() => {
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem('pmt.journey.v1') || 'null'); } catch (err) { /* Treat bad data as no save. */ }
+    const token = document.querySelector('.token[data-pid="0"]');
+    return {
+      saved,
+      turn: (document.querySelector('#turnCounter') || {}).textContent || '',
+      token: token ? `${token.style.left}|${token.style.top}` : '',
+      team: (document.querySelector('#teamList') || {}).innerText || '',
+    };
+  });
+}
+
+// Play one solo turn, reload the page and resume from localStorage.
+async function checkSaveResume(browser, url) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const errors = [];
+  page.on('pageerror', err => errors.push(err.message));
+  await playSoloTurn(page, url);
+
+  const before = await readJourneyState(page);
+  const savedTurn = before.saved && before.saved.state ? before.saved.state.turnNumber : 0;
+  const shownTurn = Number(((before.turn.match(/Turn (\d+)/) || [])[1]) || 0);
+  check(savedTurn > 1 && savedTurn === shownTurn, `A solo game did not save at the start of the next human turn (saved ${savedTurn}, shown ${shownTurn}).`);
+
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForSelector('#modalLayer .choice-button[data-choice="0"]', { state: 'visible' });
+  const title = (await page.locator('#modalLayer .modal-title').innerText()).trim();
+  const lead = (await page.locator('#modalLayer .modal-lead').innerText()).replace(/\s+/g, ' ').trim();
+  check(title === 'Continue your journey?', `The resume prompt did not open after a refresh: ${title}`);
+  check(lead.includes(`Turn ${savedTurn}`), `The resume prompt does not show the saved turn: ${lead}`);
+  check(/Continue journey/.test(await page.locator('#modalLayer .choice-button[data-choice="0"]').innerText()), 'The resume prompt has no Continue journey button.');
+
+  await page.click('#modalLayer .choice-button[data-choice="0"]');
+  await page.waitForSelector('#popBubble', { state: 'visible' });
+  const after = await readJourneyState(page);
+  check(after.turn === before.turn, `The resumed game is not on the saved turn: ${after.turn}`);
+  check(after.token === before.token, 'The human token moved after the refresh.');
+  check(after.team === before.team, 'The human team changed after the refresh.');
+  check(after.saved && after.saved.state && after.saved.state.turnNumber === savedTurn, 'The resumed game lost its saved journey.');
+  check(errors.length === 0, `Page errors during save and resume: ${errors.join('; ')}`);
+  await page.close();
+}
+
 (async () => {
   const { server, url } = await startServer();
   const browser = await chromium.launch();
@@ -137,7 +188,10 @@ async function playSoloTurn(page, url, { scrollAway = false } = {}) {
     check(desktopErrors.length === 0, `Page errors on wide screen: ${desktopErrors.join('; ')}`);
     await desktop.close();
 
-    console.log('Smoke test passed: solo game started, rolled 4, caught a Pokémon, and the turn ended. The map followed the token on a small screen and stayed still on a wide screen.');
+    // Save and resume: the journey survives a page refresh and picks up at the next human turn.
+    await checkSaveResume(browser, url);
+
+    console.log('Smoke test passed: solo game started, rolled 4, caught a Pokémon, and the turn ended. The map followed the token on a small screen and stayed still on a wide screen. The saved journey resumed after a page refresh.');
   } finally {
     await browser.close();
     server.close();

@@ -2,7 +2,8 @@
 (() => {
   'use strict';
 
-  const { CHIPS, EVO } = window.PMT_DATA;
+  const { CHIPS } = window.PMT_DATA;
+  const RULES = window.PMT_RULES;
   const CHIP_BY_ID = Object.fromEntries(CHIPS.map(c => [c.num, c]));
   const STARTER_IDS = ['001', '004', '007', '025', '035', '052'];
 
@@ -104,14 +105,9 @@
     lance: { id: 'lance', name: 'Lance', mon: 'Dragonite', attackStrength: 14, bonus: [6, 7, 8, 7, 8, 6] },
     gary: { id: 'gary', name: 'Gary', mon: 'Arcanine', attackStrength: 15, bonus: [6, 7, 8, 7, 8, 6] },
   };
-  const RIVAL_IDS = ['lorelei', 'bruno', 'agatha', 'lance', 'gary'];
-
-  // Game length presets. A lower Power Point goal and fewer Rival Masters make a shorter game.
-  const GAME_LENGTHS = {
-    short: { key: 'short', label: 'Short', ppGoal: 10, rivalIds: RIVAL_IDS.slice(0, 3) },
-    medium: { key: 'medium', label: 'Medium', ppGoal: 15, rivalIds: RIVAL_IDS.slice(0, 4) },
-    classic: { key: 'classic', label: 'Classic', ppGoal: 20, rivalIds: RIVAL_IDS },
-  };
+  // Game length presets live in rules.js so the rule tests can check the Power Point goals.
+  const GAME_LENGTHS = RULES.GAME_LENGTHS;
+  const { healthyPP, hasHealthy, hasKO, meetsPPGoal, evoBonus, battleBase, maxBattleBase, battleTotal, rivalTotal, battleOutcome, turnOrder } = RULES;
   const LENGTH_KEYS = ['short', 'medium', 'classic'];
   const DEFAULT_GAME_LENGTH = 'classic';
   function lengthDef(key) { return GAME_LENGTHS[key] || GAME_LENGTHS[DEFAULT_GAME_LENGTH]; }
@@ -459,21 +455,7 @@
 
   function newEntry(chipId, ko = false) { return { uid: ++uidSeq, chipId, ko }; }
   function addToTeam(p, chipId) { const e = newEntry(chipId); p.team.push(e); return e; }
-  function healthyPP(p) { return p.team.reduce((s, e) => e.ko ? s : s + getChip(e.chipId).pp, 0); }
-  function hasHealthy(p) { return p.team.some(e => !e.ko); }
-  function hasKO(p) { return p.team.some(e => e.ko); }
   function itemTotal(p) { return ITEM_KEYS.reduce((s, k) => s + p.items[k], 0); }
-  function evoBonus(p, chipId) {
-    const fam = EVO[chipId];
-    if (!fam) return 0;
-    const have = new Set(p.team.map(e => e.chipId));
-    return fam.every(id => have.has(id)) ? (fam.length === 3 ? 5 : 3) : 0;
-  }
-  function battleBase(p, entry) { const chip = getChip(entry.chipId); return chip.strength + evoBonus(p, entry.chipId); }
-  function maxBattleBase(p) {
-    const healthy = p.team.filter(e => !e.ko);
-    return healthy.length ? Math.max(...healthy.map(e => battleBase(p, e))) : 0;
-  }
   function aiPickRevive(p) {
     const kos = p.team.filter(e => e.ko);
     return kos.slice().sort((a, b) => getChip(b.chipId).pp - getChip(a.chipId).pp || getChip(b.chipId).strength - getChip(a.chipId).strength)[0] || null;
@@ -812,8 +794,8 @@
   function humanInstruction(p) {
     const goal = ppGoal();
     if (p.pos.type === 'hex') return 'Roll and move clockwise. Land on Final Battle by exact count to face a Master.';
-    if (p.pos.node === 'cinnabar' && healthyPP(p) >= goal) return 'The Indigo Plateau is open this turn. Roll to travel the road; the team returns to Cinnabar at the end of the turn.';
-    if (healthyPP(p) >= goal) return `The team has ${goal} or more PP! At the end of this turn it will be taken to Cinnabar Island.`;
+    if (p.pos.node === 'cinnabar' && meetsPPGoal(p, goal)) return 'The Indigo Plateau is open this turn. Roll to travel the road; the team returns to Cinnabar at the end of the turn.';
+    if (meetsPPGoal(p, goal)) return `The team has ${goal} or more PP! At the end of this turn it will be taken to Cinnabar Island.`;
     if (p.pos.node === 'cerulean') return 'Roll to leave Cerulean City. At the fork, choose the Mountain Road or the City Road.';
     if (p.pos.node === 'cinnabar') return `Roll to leave Cinnabar. The team needs ${goal} Power Points to enter the Indigo Plateau.`;
     if (p.pos.node === 'pallet') return 'Roll the die and head up Route 1.';
@@ -968,7 +950,7 @@
     const run = ++runSeq;
     uidSeq = 0;
     const humanTotal = setup.players;
-    const rivalTotal = setup.rivals;
+    const rivalCount = setup.rivals;
     const gameLength = lengthDef(setup.length);
     const difficulty = difficultyDef(setup.difficulty);
     const localPresets = PLAYER_PRESETS.slice(0, humanTotal);
@@ -992,7 +974,7 @@
         stats: { rolls: 0, caught: 0, battlesWon: 0 },
       });
     });
-    rivalPresets.slice(0, rivalTotal).forEach((preset, j) => {
+    rivalPresets.slice(0, rivalCount).forEach((preset, j) => {
       const id = humanTotal + j;
       const starterId = remainingStarters[j];
       players.push({
@@ -1003,9 +985,7 @@
         stats: { rolls: 0, caught: 0, battlesWon: 0 },
       });
     });
-    const ranked = players.map(p => ({ p, pp: getChip(p.starterId).pp, tie: Math.random() }));
-    ranked.sort((a, b) => (a.pp - b.pp) || (a.tie - b.tie));
-    const sorted = ranked.map(x => x.p);
+    const sorted = turnOrder(players);
 
     const storage = { pink: [], green: [], blue: [], red: [] };
     const takenStarters = new Set(players.map(p => p.starterId));
@@ -1045,7 +1025,7 @@
     }
     addLog(`Turn order: ${sorted.map(p => `${p.name} · ${getChip(p.starterId).name} (${getChip(p.starterId).pp} PP)`).join(' → ')}. Lowest Power Points moves first.`, 'muted');
     addLog(`Game length: ${gameLength.label} · ${lengthDetails(gameLength.key)}`, 'muted');
-    if (rivalTotal > 0) addLog(`Rival difficulty: ${difficulty.label}.`, 'muted');
+    if (rivalCount > 0) addLog(`Rival difficulty: ${difficulty.label}.`, 'muted');
     addLog('The journey begins at Pallet Town.', 'gold');
     renderAll();
     beginTurn();
@@ -1106,7 +1086,7 @@
 
   function cinnabarGateIfReady(p, run) {
     // Cinnabar gate: with enough PP, ask whether to enter the Indigo Plateau.
-    if (!(p.pos.type === 'main' && p.pos.node === 'cinnabar' && healthyPP(p) >= ppGoal())) return false;
+    if (!(p.pos.type === 'main' && p.pos.node === 'cinnabar' && meetsPPGoal(p, ppGoal()))) return false;
     state.phase = 'busy';
     renderTurnCard();
     (async () => {
@@ -1232,7 +1212,7 @@
     if (!alive(run)) return;
     const p = cur();
     aiUsePotionIfNeeded(p);
-    if (p.pos.type === 'main' && p.pos.node === 'cinnabar' && healthyPP(p) >= ppGoal()) {
+    if (p.pos.type === 'main' && p.pos.node === 'cinnabar' && meetsPPGoal(p, ppGoal())) {
       addLog(`${p.name} enters the Indigo Plateau.`, 'gold');
       p.pos = { type: 'hex', index: 11 };
       updateTokens(p.id); updateActiveNode(); renderAll();
@@ -1479,7 +1459,7 @@
     const p = cur();
     const goal = ppGoal();
     // End-of-turn PP check: go straight to Cinnabar (+2 Item Cards).
-    if (p.pos.type === 'main' && p.pos.node !== 'cinnabar' && healthyPP(p) >= goal) {
+    if (p.pos.type === 'main' && p.pos.node !== 'cinnabar' && meetsPPGoal(p, goal)) {
       const pp = healthyPP(p);
       addLog(`${actor(p)} reached ${pp} Power Points! ${isSolo() && p.isHuman ? 'You head' : `${p.name} heads`} straight to Cinnabar Island.`, 'gold');
       p.pos = { type: 'main', node: 'cinnabar' };
@@ -1520,7 +1500,7 @@
       addLog(`${actor(p)} ${agree(p, 'land', 'lands')} on Cinnabar Island.`, p.isHuman ? 'info' : 'muted');
       drawItems(p, node.items || 2, 'Cinnabar Island');
       const goal = ppGoal();
-      if (healthyPP(p) >= goal) addLog(`${actorPoss(p)} team has ${healthyPP(p)} PP. The Indigo Plateau opens on the next turn.`, 'gold');
+      if (meetsPPGoal(p, goal)) addLog(`${actorPoss(p)} team has ${healthyPP(p)} PP. The Indigo Plateau opens on the next turn.`, 'gold');
       else addLog(`${actor(p)} ${agree(p, 'need', 'needs')} ${goal - healthyPP(p)} more Power Points to enter the Indigo Plateau.`, 'muted');
       renderAll();
       return;
@@ -2317,18 +2297,17 @@
         let hRoll, fRoll, hTotal, fTotal;
         while (true) {
           hRoll = d6(); fRoll = d6();
-          hTotal = battleBase(h, humanEntry) + bonusSum(selectedBonuses) + hRoll;
-          if (isFinal) fTotal = rival.attackStrength + fRoll + rival.bonus[fRoll - 1];
-          else fTotal = battleBase(foe, foeLoadout.entry) + bonusSum(foeLoadout.bonuses) + fRoll;
+          hTotal = battleTotal(battleBase(h, humanEntry), bonusSum(selectedBonuses), hRoll);
+          fTotal = isFinal ? rivalTotal(rival, fRoll) : battleTotal(battleBase(foe, foeLoadout.entry), bonusSum(foeLoadout.bonuses), fRoll);
           await Promise.all([animateDieEl(youEl, hRoll, 560), animateDieEl(foeEl, fRoll, 520)]);
           if (rd) rd.innerHTML = totalsHTML(hRoll, hTotal, fRoll, fTotal);
-          if (hTotal !== fTotal) break;
+          if (battleOutcome(hTotal, fTotal) !== 'tie') break;
           tieCount++;
           if (rd) rd.innerHTML += `<br><strong>Tie at ${hTotal}!</strong> Rerolling both dice…`;
           await sleep(820);
         }
         stage = 'result';
-        const humanWon = hTotal > fTotal;
+        const humanWon = battleOutcome(hTotal, fTotal) === 'a';
         const resEl = $('#battleResult');
         if (resEl) {
           resEl.hidden = false;
@@ -2406,14 +2385,16 @@
     if (!aLoad || !dLoad) return { cancelled: true };
     consumeBonuses(attacker, aLoad.bonuses);
     consumeBonuses(defender, dLoad.bonuses);
-    const aBase = battleBase(attacker, aLoad.entry) + bonusSum(aLoad.bonuses);
-    const dBase = battleBase(defender, dLoad.entry) + bonusSum(dLoad.bonuses);
+    const aBase = battleBase(attacker, aLoad.entry);
+    const aBonus = bonusSum(aLoad.bonuses);
+    const dBase = battleBase(defender, dLoad.entry);
+    const dBonus = bonusSum(dLoad.bonuses);
     let aRoll, dRoll, aTotal, dTotal;
     do {
       aRoll = d6(); dRoll = d6();
-      aTotal = aBase + aRoll; dTotal = dBase + dRoll;
-    } while (aTotal === dTotal);
-    const aWins = aTotal > dTotal;
+      aTotal = battleTotal(aBase, aBonus, aRoll); dTotal = battleTotal(dBase, dBonus, dRoll);
+    } while (battleOutcome(aTotal, dTotal) === 'tie');
+    const aWins = battleOutcome(aTotal, dTotal) === 'a';
     addLog(`${attacker.name} rolled ${aRoll} (total ${aTotal}); ${defender.name} rolled ${dRoll} (total ${dTotal}).`, 'muted');
     return {
       winnerId: aWins ? attacker.id : defender.id,
@@ -2612,8 +2593,10 @@
       return new Promise(resolve => {
         consumeBonuses(attacker, aLoad.bonuses);
         consumeBonuses(defender, dLoad.bonuses);
-        const aBase = battleBase(attacker, aLoad.entry) + bonusSum(aLoad.bonuses);
-        const dBase = battleBase(defender, dLoad.entry) + bonusSum(dLoad.bonuses);
+        const aBase = battleBase(attacker, aLoad.entry);
+        const aBonus = bonusSum(aLoad.bonuses);
+        const dBase = battleBase(defender, dLoad.entry);
+        const dBonus = bonusSum(dLoad.bonuses);
         const bonusLine = load => (load.bonuses.length ? `Attack Bonus used: ${load.bonuses.map(k => ITEM_DEFS[k].short).join(', ')}.` : 'No Attack Bonus cards used.');
         const html = `<span class="modal-kicker">${kicker}</span>
           <h2 class="modal-title">${esc(attacker.name)} vs ${esc(defender.name)}</h2>
@@ -2655,16 +2638,16 @@
           let aRoll, dRoll, aTotal, dTotal;
           while (true) {
             aRoll = d6(); dRoll = d6();
-            aTotal = aBase + aRoll; dTotal = dBase + dRoll;
+            aTotal = battleTotal(aBase, aBonus, aRoll); dTotal = battleTotal(dBase, dBonus, dRoll);
             await Promise.all([animateDieEl(youEl, aRoll, 560), animateDieEl(foeEl, dRoll, 520)]);
             if (rd) rd.innerHTML = `<span class="tag tag-you">${esc(attacker.name)}</span><strong>${esc(getChip(aLoad.entry.chipId).name)}: ${aTotal}</strong> <span style="color:#7b8799">(base ${battleBase(attacker, aLoad.entry)} + bonus ${bonusSum(aLoad.bonuses)} + die ${aRoll})</span><br><span class="tag tag-foe">${esc(defender.name)}</span><strong>${esc(getChip(dLoad.entry.chipId).name)}: ${dTotal}</strong> <span style="color:#7b8799">(base ${battleBase(defender, dLoad.entry)} + bonus ${bonusSum(dLoad.bonuses)} + die ${dRoll})</span>`;
-            if (aTotal !== dTotal) break;
+            if (battleOutcome(aTotal, dTotal) !== 'tie') break;
             if (rd) rd.innerHTML += `<br><strong>Tie at ${aTotal}!</strong> Rerolling both dice…`;
             await sleep(820);
             if (!alive(run)) return;
           }
           stage = 'result';
-          const attackerWon = aTotal > dTotal;
+          const attackerWon = battleOutcome(aTotal, dTotal) === 'a';
           const winner = attackerWon ? attacker : defender;
           const winName = getChip((attackerWon ? aLoad : dLoad).entry.chipId).name;
           const loseName = getChip((attackerWon ? dLoad : aLoad).entry.chipId).name;
@@ -2700,15 +2683,16 @@
     const load = aiChooseFinalLoadout(p);
     if (!load) return { win: false, entry: null, humanRoll: 0, rivalRoll: 0 };
     consumeBonuses(p, load.bonuses);
-    const base = battleBase(p, load.entry) + bonusSum(load.bonuses);
+    const base = battleBase(p, load.entry);
+    const bonus = bonusSum(load.bonuses);
     let hRoll, rRoll, hTotal, rTotal;
     do {
       hRoll = d6(); rRoll = d6();
-      hTotal = base + hRoll;
-      rTotal = rival.attackStrength + rRoll + rival.bonus[rRoll - 1];
-    } while (hTotal === rTotal);
+      hTotal = battleTotal(base, bonus, hRoll);
+      rTotal = rivalTotal(rival, rRoll);
+    } while (battleOutcome(hTotal, rTotal) === 'tie');
     addLog(`${p.name} rolled ${hRoll} (total ${hTotal}); ${rival.name} rolled ${rRoll} (total ${rTotal}).`, 'muted');
-    return { win: hTotal > rTotal, entry: load.entry, humanRoll: hRoll, rivalRoll: rRoll, humanTotal: hTotal, rivalTotal: rTotal };
+    return { win: battleOutcome(hTotal, rTotal) === 'a', entry: load.entry, humanRoll: hRoll, rivalRoll: rRoll, humanTotal: hTotal, rivalTotal: rTotal };
   }
 
   async function runFinalBattle(p, run) {

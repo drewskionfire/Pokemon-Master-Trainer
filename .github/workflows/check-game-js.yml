@@ -18,6 +18,17 @@ jobs:
       - name: Check game.js syntax
         run: node --check game.js
 
+  rule-tests:
+    name: Rule tests (battles, evolution, Power Points)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Run rule tests
+        run: node tests/rules.cjs
+
   smoke-test:
     name: Smoke test (solo turn)
     runs-on: ubuntu-latest

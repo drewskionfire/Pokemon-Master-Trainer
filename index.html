@@ -6,12 +6,20 @@
   <meta name="description" content="A playable browser recreation of Pokémon Master Trainer (1999): travel Kanto, catch Pokémon, battle rivals, reach the Power Point goal and challenge the Indigo Plateau.">
   <meta name="theme-color" content="#0d2340">
   <title>Pokémon Master Trainer — Kanto Board Game</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='29' fill='%23fff4d8' stroke='%23162c52' stroke-width='6'/%3E%3Cpath d='M5.5 32a26.5 26.5 0 0 1 53 0Z' fill='%23e24d3d'/%3E%3Crect x='4' y='28' width='56' height='8' fill='%23162c52'/%3E%3Ccircle cx='32' cy='32' r='10' fill='%23162c52'/%3E%3Ccircle cx='32' cy='32' r='5' fill='%23fff4d8'/%3E%3C/svg%3E">
   <link rel="preload" href="assets/fonts/lilita-one.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="assets/fonts/manrope-var.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="styles.css">
   <script src="data.js" defer></script>
   <script src="game.js" defer></script>
+  <script>
+    // Save the game files for offline play and add a home-screen icon where the browser supports it.
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); });
+    }
+  </script>
 </head>
 <body>
   <div class="page-glow" aria-hidden="true"></div>

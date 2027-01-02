@@ -1,4 +1,4 @@
-/* Pure game rules shared by the board (game.js) and the rule tests (tests/rules.cjs).
+/* Pure game rules shared by the game scripts (game.js, board.js, battles.js, save.js) and the rule tests (tests/rules.cjs).
    Loads after data.js. Works in the browser (window.PMT_RULES) and in Node (module.exports). */
 (function (root) {
   'use strict';

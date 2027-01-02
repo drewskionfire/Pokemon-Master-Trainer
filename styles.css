@@ -243,7 +243,7 @@ button { -webkit-tap-highlight-color: transparent; }
 .chip-layer { z-index: 3; }
 .token-layer { z-index: 5; }
 
-/* roads drawn by game.js */
+/* roads drawn by board.js */
 .road-casing {
   fill: none;
   stroke: #183247;

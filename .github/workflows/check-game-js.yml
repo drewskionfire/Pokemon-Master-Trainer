@@ -1,4 +1,5 @@
-name: Check game.js
+# Check the game scripts on pull requests: syntax, rule tests and a smoke test.
+name: Check game scripts
 
 on:
   pull_request:
@@ -8,15 +9,15 @@ permissions:
 
 jobs:
   syntax-check:
-    name: node --check game.js
+    name: node --check game scripts
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Check game.js syntax
-        run: node --check game.js
+      - name: Check game scripts syntax
+        run: for f in data.js rules.js board.js battles.js save.js game.js sw.js; do node --check "$f" || exit 1; done
 
   rule-tests:
     name: Rule tests (battles, evolution, Power Points)

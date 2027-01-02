@@ -1,12 +1,15 @@
 // Offline cache for Pokémon Master Trainer.
 // Bump CACHE when the cached file list changes.
-const CACHE = 'pmt-offline-v2';
+const CACHE = 'pmt-offline-v3';
 const FILES = [
   './',
   'index.html',
   'styles.css',
   'data.js',
   'rules.js',
+  'board.js',
+  'battles.js',
+  'save.js',
   'game.js',
   'manifest.webmanifest',
   'assets/fonts/lilita-one.woff2',
